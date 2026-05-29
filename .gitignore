@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# AIPerf artifacts
+artifacts/
+*.csv
+*.json
+*.jsonl
+aiperf-*-report-*.txt
+profile_export*
+
+# Logs
+*.log
+logs/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Temporary
+tmp/
+temp/
+*.tmp
