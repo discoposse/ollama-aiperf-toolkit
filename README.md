@@ -1,6 +1,10 @@
 # Ollama + AIPerf Deployment Toolkit
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Supports Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%2B-orange)](https://ubuntu.com)
+[![Supports Omarchy](https://img.shields.io/badge/Omarchy-Arch%20Linux-blue)](https://omarchy.org)
+[![AIPerf Compatible](https://img.shields.io/badge/AIPerf-Compatible-success)](https://github.com/ai-dynamo/aiperf)
+[![Made for Developers](https://img.shields.io/badge/Made%20for-Developers%20%26%20AI%20Engineers-lightgrey)](https://github.com)
 
 A collection of well-tested, production-ready scripts to install, configure, and validate **Ollama + Docker + AIPerf** on Linux machines.
 
