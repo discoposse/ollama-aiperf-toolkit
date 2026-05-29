@@ -140,3 +140,4 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 Pick the folder under `scripts/` that matches your distribution and run the setup script with `--help` to explore the options.
 
 For Omarchy users, we recommend starting with the [detailed Omarchy guide](docs/OMARCHY-AIPERF-README.md).
+# ollama-aiperf-toolkit-
