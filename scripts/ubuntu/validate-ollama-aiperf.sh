@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# validate-ollama-aiperf.sh
+# validate-ollama-aiperf.sh 
 #
 # Post-Installation Validation / Smoke Test Script
 #
