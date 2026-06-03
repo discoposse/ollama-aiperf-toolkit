@@ -48,7 +48,7 @@ Common options:
 
 **Example (full featured):**
 ```bash
-TARGET_MODEL="qwen2.5:7b" ./setup-ollama-aiperf-omarchy.sh --yes --with-aiperf --install-tools
+TARGET_MODEL="qwen3.6:35b" TOKENIZER="Qwen/Qwen3.6-35B-A3B" ./setup-ollama-aiperf-omarchy.sh --yes --with-aiperf --install-tools
 ```
 
 ### 2. Validation Script (Omarchy Edition)
@@ -115,7 +115,7 @@ The scripts will set up:
 # Activate the venv (if you used --with-aiperf)
 source ~/venv/bin/activate
 
-# Basic benchmark
+# Basic benchmark (Granite default)
 aiperf profile \
   --model "granite4:350m" \
   --streaming \
@@ -124,15 +124,18 @@ aiperf profile \
   --url http://localhost:11434 \
   --request-count 10
 
-# More realistic load
+# Qwen example (use the correct HF tokenizer repo for your model)
 aiperf profile \
-  --model "granite4:350m" \
+  --model "qwen2.5:7b" \
   --streaming \
   --endpoint-type chat \
-  --tokenizer "ibm-granite/granite-4.0-micro" \
+  --tokenizer "Qwen/Qwen2.5-7B-Instruct" \
   --url http://localhost:11434 \
-  --concurrency 4 \
-  --request-count 50
+  --request-count 10
+
+# If tokenizer load fails for a model (e.g. some Qwen variants):
+#   add --use-server-token-count
+# (uses Ollama's token counts; disables some synthetic prompt features)
 ```
 
 ---

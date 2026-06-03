@@ -90,10 +90,11 @@ Options:
 
 Environment variables:
   TARGET_MODEL=...        Override the model (default: granite4:350m)
+  TOKENIZER=...           Override the HF tokenizer repo (e.g. Qwen/Qwen2.5-7B-Instruct)
 
 Examples:
   ./macos-aiperf-full-setup.sh --yes --with-aiperf --install-tools
-  TARGET_MODEL="llama3.2:3b" ./macos-aiperf-full-setup.sh --yes
+  TARGET_MODEL="qwen2.5:7b" TOKENIZER="Qwen/Qwen2.5-7B-Instruct" ./macos-aiperf-full-setup.sh --yes
 EOF
             exit 0
             ;;
@@ -126,8 +127,8 @@ main() {
 
     echo ""
     log "Starting deployment..."
-    # Pass TARGET_MODEL via env so the child script picks it up
-    TARGET_MODEL="$TARGET_MODEL" "$DEPLOY_SCRIPT" "${DEPLOY_ARGS[@]}"
+    # Pass TARGET_MODEL and TOKENIZER via env so the child script picks them up
+    TARGET_MODEL="$TARGET_MODEL" TOKENIZER="${TOKENIZER:-}" "$DEPLOY_SCRIPT" "${DEPLOY_ARGS[@]}"
 
     echo ""
     print_header "Docker Desktop Notes (macOS)"

@@ -9,6 +9,8 @@
 #   ./benchmark-examples.sh
 #
 # Make sure Ollama is running and your target model is pulled.
+# For non-default models (e.g. Qwen), you must also provide a matching --tokenizer
+# (Hugging Face repo ID). See section 4 below or the error message from AIPerf.
 
 set -euo pipefail
 
@@ -62,11 +64,22 @@ aiperf profile \\
 EOF
 
 echo ""
-echo "4. Using a different model (override variables)"
-echo "------------------------------------------------"
+echo "4. Using a Qwen model (common for larger context / newer models)"
+echo "----------------------------------------------------------------"
 cat <<EOF
-MODEL="qwen2.5:7b" TOKENIZER="Qwen/Qwen2.5-7B-Instruct" ./benchmark-examples.sh
+# Note: Use the *Hugging Face* tokenizer repo ID, NOT the Ollama model tag.
+# Common Qwen tokenizers:
+#   Qwen/Qwen2.5-7B-Instruct
+#   Qwen/Qwen2.5-32B-Instruct
+#   Qwen/Qwen3-8B
+#   Qwen/Qwen3.6-35B-A3B  (for qwen3.6:35b / Qwen3.6-35B-A3B variants)
+#
+# If the tokenizer still fails to load (network, cache, or unsupported variant):
+#   add --use-server-token-count to the aiperf command.
+#   (This skips client-side tokenization; required for some non-HF or custom tokenizers.)
+MODEL="qwen3.6:35b" TOKENIZER="Qwen/Qwen3.6-35B-A3B" ./benchmark-examples.sh
 EOF
 
 echo ""
 echo "Tip: Run with --help on the aiperf command for all available options."
+echo "     See AIPerf docs for --use-server-token-count and tokenizer auto-detection."

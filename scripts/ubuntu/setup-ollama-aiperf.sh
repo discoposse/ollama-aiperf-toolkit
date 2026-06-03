@@ -30,6 +30,8 @@ set -euo pipefail
 # =============================================================================
 TARGET_MODEL="${TARGET_MODEL:-granite4:350m}"
 TOKENIZER="${TOKENIZER:-ibm-granite/granite-4.0-micro}"
+# For Qwen models override with e.g. "Qwen/Qwen2.5-7B-Instruct" or "Qwen/Qwen3.6-35B-A3B"
+# (must be a valid Hugging Face tokenizer repo; see HF model card. Use --use-server-token-count if it fails to load)
 VENV_DIR="${VENV_DIR:-$HOME/venv}"
 AIPERF_EXTRAS="${AIPERF_EXTRAS:-}"
 
@@ -142,7 +144,7 @@ Environment variables:
 
 Examples:
   ./setup-ollama-aiperf.sh --yes --with-aiperf
-  TARGET_MODEL="qwen2.5:7b" ./setup-ollama-aiperf.sh --yes
+  TARGET_MODEL="qwen2.5:7b" TOKENIZER="Qwen/Qwen2.5-7B-Instruct" ./setup-ollama-aiperf.sh --yes
 EOF
             exit 0
             ;;
@@ -542,6 +544,10 @@ generate_deployment_report() {
             echo "  so that docker and ollama commands work without sudo."
         fi
         echo "• Example AIPerf command:"
+        echo "  # For Qwen models (e.g. qwen3.6:35b) use the exact HF tokenizer ID:"
+        echo "  #   TOKENIZER=Qwen/Qwen3.6-35B-A3B"
+        echo "  # If tokenizer load fails (misspelled name, private repo, etc.):"
+        echo "  #   append --use-server-token-count (uses server token counts, no synthetic prompts)"
         echo "  aiperf profile --model $TARGET_MODEL --streaming --endpoint-type chat \\"
         echo "      --tokenizer $TOKENIZER --url http://localhost:11434 --request-count 10"
         echo ""

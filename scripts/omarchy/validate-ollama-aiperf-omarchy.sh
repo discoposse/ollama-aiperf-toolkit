@@ -27,6 +27,8 @@ set -euo pipefail
 # =============================================================================
 TARGET_MODEL="${TARGET_MODEL:-granite4:350m}"
 TOKENIZER="${TOKENIZER:-ibm-granite/granite-4.0-micro}"
+# For Qwen models override with e.g. "Qwen/Qwen2.5-7B-Instruct" or "Qwen/Qwen3.6-35B-A3B"
+# (must be a valid Hugging Face tokenizer repo. Use --use-server-token-count if it fails)
 VENV_DIR="${VENV_DIR:-$HOME/venv}"
 
 RUN_BENCHMARK=false
@@ -328,6 +330,8 @@ generate_report() {
         echo "Example full benchmark:"
         echo "  aiperf profile --model $TARGET_MODEL --streaming --endpoint-type chat \\"
         echo "      --tokenizer $TOKENIZER --url http://localhost:11434 --request-count 10"
+        echo "  # For Qwen3.6-35B-A3B (qwen3.6:35b): use TOKENIZER=Qwen/Qwen3.6-35B-A3B"
+        echo "  # Add --use-server-token-count if tokenizer fails to load"
         echo ""
     } | tee "$report_file"
 

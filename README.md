@@ -133,11 +133,27 @@ chmod +x setup-ollama-aiperf.sh validate-ollama-aiperf.sh
 
 ## Supported Models (Default)
 
-The scripts default to `granite4:350m` with the matching Granite tokenizer. You can override this easily:
+The scripts default to `granite4:350m` with the matching Granite tokenizer (`ibm-granite/granite-4.0-micro`).
+
+You can override for other models (e.g. Qwen). **The tokenizer must be a valid Hugging Face repository ID** (not the Ollama tag):
 
 ```bash
-TARGET_MODEL="qwen2.5:7b" ./setup-... --yes
+# Qwen2.5 example
+TARGET_MODEL="qwen2.5:7b" TOKENIZER="Qwen/Qwen2.5-7B-Instruct" ./setup-... --yes
+
+# Qwen3.6-35B-A3B example (common for qwen3.6:35b Ollama tags)
+TARGET_MODEL="qwen3.6:35b" TOKENIZER="Qwen/Qwen3.6-35B-A3B" ./setup-... --yes
 ```
+
+**Tip:** If you get "Failed to load tokenizer", you can fall back with:
+
+```bash
+aiperf profile ... --use-server-token-count
+```
+
+(This uses server-reported counts instead of client-side tokenization.)
+
+See `examples/benchmark-examples.sh` for more.
 
 ## Contributing
 
