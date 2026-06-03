@@ -43,6 +43,12 @@ TOKENIZER="${TOKENIZER:-ibm-granite/granite-4.0-micro}"
 # (must be a valid Hugging Face tokenizer repo. Use --use-server-token-count if it fails)
 VENV_DIR="${VENV_DIR:-$HOME/venv}"
 
+# Engine selection: ollama (default, port 11434) or vllm (port 8000 + /v1 path for OpenAI compat)
+# Use --engine vllm or ENGINE=vllm env. vLLM gives more tuning options for aiperf.
+ENGINE="${ENGINE:-ollama}"
+VLLM_VENV="${VLLM_VENV:-$HOME/.venv-vllm-metal}"
+LMCACHE_VENV="${LMCACHE_VENV:-$HOME/.venv-lmcache}"
+
 RUN_BENCHMARK=false
 QUICK_MODE=false
 VERBOSE=false
@@ -117,6 +123,10 @@ while [[ $# -gt 0 ]]; do
             VERBOSE=true
             shift
             ;;
+        --engine)
+            ENGINE="$2"
+            shift 2
+            ;;
         -h|--help)
             cat <<EOF
 Usage: $SCRIPT_NAME [options]
@@ -127,16 +137,20 @@ Options:
   --with-benchmark, -b    Run a small end-to-end AIPerf benchmark (3 requests)
   --quick, -q             Skip the benchmark even if --with-benchmark is set
   --verbose, -v           Show more detailed output
+  --engine <ollama|vllm>  Select inference engine for checks/bench (default: ollama; vllm uses :8000/v1)
   -h, --help              Show this help
 
 Environment variables:
-  TARGET_MODEL=...        Model to validate (default: granite4:350m)
+  TARGET_MODEL=...        Model to validate (default: granite4:350m). For vLLM prefer HF repo IDs.
   VENV_DIR=...            Path to AIPerf venv (default: ~/venv)
+  ENGINE=...              ollama or vllm
+  VLLM_VENV=...           Path to vllm-metal venv (default: ~/.venv-vllm-metal)
 
 Examples:
   ./validate-ollama-aiperf-macos.sh
   ./validate-ollama-aiperf-macos.sh --with-benchmark
   TARGET_MODEL="qwen2.5:3b" ./validate-ollama-aiperf-macos.sh -b
+  ENGINE=vllm ./validate-ollama-aiperf-macos.sh --with-benchmark   # after starting 'vllm serve ...'
 EOF
             exit 0
             ;;
@@ -199,7 +213,63 @@ test_docker() {
     fi
 }
 
-test_ollama_service() {
+test_inference_service() {
+    if [[ "$ENGINE" == "vllm" ]]; then
+        print_header "3. VLLM (Metal on macOS + OpenAI-compatible API)"
+
+        local vllm_bin=""
+        if [[ -x "$VLLM_VENV/bin/vllm" ]]; then
+            vllm_bin="$VLLM_VENV/bin/vllm"
+        elif command_exists vllm; then
+            vllm_bin="vllm"
+        fi
+
+        if [[ -n "$vllm_bin" ]]; then
+            record "PASS" "vLLM CLI available"
+            if $VERBOSE; then
+                "$vllm_bin" --version 2>/dev/null | head -1 || true
+            fi
+        else
+            record "WARN" "vLLM CLI not found in PATH or $VLLM_VENV (start server with its venv activated)"
+        fi
+
+        # vLLM server process check (rough; looks for serve or the venv's python running vllm)
+        if pgrep -f 'vllm serve' >/dev/null 2>&1 || pgrep -f 'vllm.entrypoints' >/dev/null 2>&1 || pgrep -f "$VLLM_VENV.*vllm" >/dev/null 2>&1; then
+            record "PASS" "vLLM server process detected"
+        else
+            record "WARN" "No obvious 'vllm serve' process (may be running under python; check manually)"
+        fi
+
+        # OpenAI compat health / models
+        local health
+        health=$(curl -s --max-time 6 http://localhost:8000/health 2>/dev/null || echo "")
+        if [[ -n "$health" ]]; then
+            record "PASS" "vLLM health endpoint responding on :8000"
+        fi
+
+        local models_json
+        models_json=$(curl -s --max-time 6 http://localhost:8000/v1/models 2>/dev/null || echo "FAILED")
+        if [[ "$models_json" == *'"object":"list"'* || "$models_json" == *'"data"'* ]]; then
+            record "PASS" "vLLM /v1/models (OpenAI compat) responding on localhost:8000/v1"
+            if $VERBOSE; then echo "    $models_json" | head -c 200; echo; fi
+        else
+            record "WARN" "vLLM API not responding on http://localhost:8000/v1 (start: source $VLLM_VENV/bin/activate && vllm serve <model> --port 8000)"
+        fi
+
+        # LMCache detection (if the venv from setup exists)
+        if [[ -x "$LMCACHE_VENV/bin/python" ]]; then
+            if "$LMCACHE_VENV/bin/python" -c 'import lmcache; print("ok")' >/dev/null 2>&1; then
+                record "PASS" "LMCache importable from $LMCACHE_VENV (version $( "$LMCACHE_VENV/bin/python" -c 'import lmcache; print(getattr(lmcache,"__version__","?"))' 2>/dev/null || echo ? ))"
+            else
+                record "WARN" "LMCache venv exists but import failed (may be cli-only or incomplete install)"
+            fi
+        elif command_exists lmcache; then
+            record "PASS" "LMCache CLI available in PATH"
+        fi
+        return
+    fi
+
+    # default: ollama
     print_header "3. OLLAMA (macOS App + API)"
 
     if ! command_exists ollama; then
@@ -243,6 +313,27 @@ test_ollama_service() {
 test_model() {
     print_header "4. MODEL AVAILABILITY"
 
+    if [[ "$ENGINE" == "vllm" ]]; then
+        # vLLM uses OpenAI /v1/models ; model name is usually the HF id used at serve time
+        local models_json
+        models_json=$(curl -s --max-time 6 http://localhost:8000/v1/models 2>/dev/null || echo "")
+        if [[ -z "$models_json" || "$models_json" == "FAILED" ]]; then
+            record "WARN" "Could not list vLLM models (is 'vllm serve' running on :8000?)"
+            return
+        fi
+
+        if echo "$models_json" | grep -qi "$TARGET_MODEL\|$(basename "$TARGET_MODEL")"; then
+            record "PASS" "Target model '$TARGET_MODEL' visible via vLLM /v1/models"
+        else
+            record "WARN" "Target model '$TARGET_MODEL' not obviously listed in /v1/models (may still be loadable; vLLM model id may differ slightly from HF path)"
+            if $VERBOSE; then
+                echo "    Raw: ${models_json:0:300}..."
+            fi
+        fi
+        return
+    fi
+
+    # ollama path
     local models
     models=$(ollama list 2>/dev/null || echo "")
 
@@ -332,13 +423,18 @@ run_light_benchmark() {
     log "Running minimal benchmark (3 requests) against $TARGET_MODEL ..."
     echo ""
 
+    local url="http://localhost:11434"
+    if [[ "$ENGINE" == "vllm" ]]; then
+        url="http://localhost:8000/v1"
+    fi
+
     local benchmark_cmd=(
         "$aiperf_bin" profile
         --model "$TARGET_MODEL"
         --streaming
         --endpoint-type chat
         --tokenizer "$TOKENIZER"
-        --url http://localhost:11434
+        --url "$url"
         --request-count 3
         --concurrency 1
     )
@@ -367,7 +463,7 @@ generate_report() {
     local report_file="$HOME/aiperf-validation-report-macos-$(date +%Y%m%d-%H%M%S).txt"
 
     {
-        echo "Ollama + AIPerf Post-Installation Validation Report (macOS)"
+        echo "Ollama/vLLM + AIPerf Post-Installation Validation Report (macOS)  [engine=$ENGINE]"
         echo "Generated : $(date)"
         echo "Hostname  : $(hostname)"
         echo "User      : $USER"
@@ -389,7 +485,36 @@ generate_report() {
 
         echo "=== COMPONENT VERSIONS ==="
         echo "Docker : $(docker --version 2>/dev/null | head -1 || echo 'N/A')"
-        echo "Ollama : $(ollama --version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/^/v/' || echo 'N/A')"
+        if [[ "$ENGINE" == "vllm" ]]; then
+            if [[ -x "$VLLM_VENV/bin/python" ]]; then
+                vllm_ver=$("$VLLM_VENV/bin/python" -c '
+import sys
+try:
+    import vllm
+    print(getattr(vllm, "__version__", "unknown"))
+except Exception:
+    print("N/A")
+' 2>/dev/null || echo 'N/A')
+                echo "vLLM   : $vllm_ver"
+            else
+                echo "vLLM   : N/A (activate $VLLM_VENV to check)"
+            fi
+        else
+            echo "Ollama : $(ollama --version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/^/v/' || echo 'N/A')"
+        fi
+        # LMCache (if venv or CLI present)
+        if [[ -x "$LMCACHE_VENV/bin/python" ]]; then
+            lm_ver=$("$LMCACHE_VENV/bin/python" -c '
+try:
+    import lmcache
+    print(getattr(lmcache, "__version__", "unknown"))
+except Exception:
+    print("N/A (or cli-only)")
+' 2>/dev/null || echo 'N/A')
+            echo "LMCache: $lm_ver (venv $LMCACHE_VENV)"
+        elif command_exists lmcache; then
+            echo "LMCache: CLI in PATH"
+        fi
         if [[ -x "$VENV_DIR/bin/aiperf" ]]; then
             echo "AIPerf : $("$VENV_DIR/bin/aiperf" --version 2>/dev/null || echo 'N/A')"
         elif command_exists aiperf; then
@@ -397,12 +522,24 @@ generate_report() {
         fi
         echo ""
 
-        echo "=== OLLAMA RUNTIME (macOS) ==="
-        echo "Ollama.app in /Applications : $( [[ -d /Applications/Ollama.app ]] && echo 'yes' || echo 'no' )"
-        echo "Ollama process running      : $( pgrep -x Ollama >/dev/null 2>&1 && echo 'yes' || echo 'no' )"
-        echo "Ollama list output (head):"
-        ollama list 2>/dev/null | head -10 || echo "  (ollama list failed)"
-        echo ""
+        if [[ "$ENGINE" == "vllm" ]]; then
+            echo "=== VLLM RUNTIME (macOS Metal) ==="
+            echo "vLLM venv: $VLLM_VENV"
+            echo "vLLM process (serve): $( pgrep -f 'vllm serve' >/dev/null 2>&1 || pgrep -f 'vllm.entrypoints' >/dev/null 2>&1 || pgrep -f "$VLLM_VENV.*vllm" >/dev/null 2>&1 && echo 'yes' || echo 'no' )"
+            echo "vLLM /v1/models (head):"
+            curl -s --max-time 3 http://localhost:8000/v1/models 2>/dev/null | head -c 400 || echo "  (not responding; is vllm serve running?)"
+            echo ""
+            if [[ -x "$LMCACHE_VENV/bin/python" ]]; then
+                echo "LMCache venv: $LMCACHE_VENV (import: $( "$LMCACHE_VENV/bin/python" -c 'import lmcache; print("ok")' 2>/dev/null || echo "fail" ))"
+            fi
+        else
+            echo "=== OLLAMA RUNTIME (macOS) ==="
+            echo "Ollama.app in /Applications : $( [[ -d /Applications/Ollama.app ]] && echo 'yes' || echo 'no' )"
+            echo "Ollama process running      : $( pgrep -x Ollama >/dev/null 2>&1 && echo 'yes' || echo 'no' )"
+            echo "Ollama list output (head):"
+            ollama list 2>/dev/null | head -10 || echo "  (ollama list failed)"
+            echo ""
+        fi
 
         echo "=== RECOMMENDATIONS ==="
         if (( FAILED > 0 )); then
@@ -432,28 +569,64 @@ generate_report() {
                 echo "        pip install aiperf"
                 echo "    • Then re-run this script with --with-benchmark (and the venv activated, or use the full path to aiperf)"
             else
-                echo "• Common fixes for the environment:"
-                # Only suggest Docker/Ollama fixes if those components actually had problems
+                # Only suggest based on actual FAIL lines
                 local suggested_docker=false
-                local suggested_ollama=false
                 for r in "${RESULTS[@]}"; do
-                    if [[ "$r" == *"Docker"* || "$r" == *"daemon"* || "$r" == *"hello-world"* ]]; then suggested_docker=true; fi
-                    if [[ "$r" == *"Ollama"* || "$r" == *"API responding"* || "$r" == *"model"* ]]; then suggested_ollama=true; fi
+                    if [[ "$r" == FAIL*Docker* || "$r" == FAIL*daemon* || "$r" == FAIL*hello-world* ]]; then suggested_docker=true; fi
                 done
-                if $suggested_docker; then
-                    echo "    - Open Docker Desktop and wait for the engine (whale) to be running"
+
+                local suggested_vllm=false
+                local suggested_ollama=false
+                if [[ "$ENGINE" == "vllm" ]]; then
+                    for r in "${RESULTS[@]}"; do
+                        if [[ "$r" == FAIL*vLLM* || "$r" == FAIL*API*not*responding* || "$r" == FAIL*models* || "$r" == FAIL*vllm*serve* ]]; then suggested_vllm=true; fi
+                    done
+                else
+                    for r in "${RESULTS[@]}"; do
+                        if [[ "$r" == FAIL*Ollama* || "$r" == FAIL*API*responding* ]]; then suggested_ollama=true; fi
+                    done
                 fi
-                if $suggested_ollama; then
-                    echo "    - Open Ollama from Applications (or run 'ollama serve' in a terminal)"
-                    echo "    - Re-run: ollama pull $TARGET_MODEL"
+
+                if $suggested_docker || $suggested_vllm || $suggested_ollama; then
+                    echo "• Common fixes for the environment:"
+                    if $suggested_docker; then
+                        echo "    - Open Docker Desktop and wait for the engine (whale) to be running"
+                    fi
+                    if $suggested_vllm; then
+                        echo "    - Activate the vLLM Metal venv and start the server:"
+                        echo "        source $VLLM_VENV/bin/activate && vllm serve <hf-model> --port 8000"
+                        echo "      (Use a supported HF model ID for vllm-metal, e.g. Qwen/Qwen2.5-7B-Instruct or ibm-granite/granite-4.0-micro)"
+                        echo "    - Then re-run: ./validate-ollama-aiperf-macos.sh --engine vllm --with-benchmark"
+                    fi
+                    if $suggested_ollama; then
+                        echo "    - Open Ollama from Applications (or run 'ollama serve' in a terminal)"
+                        echo "    - Re-run: ollama pull $TARGET_MODEL"
+                    fi
+                    echo "    - Re-run the macOS setup script (add --with-vllm --with-lmcache as needed)"
                 fi
-                echo "    - Re-run the macOS setup script"
             fi
         elif (( WARNED > 0 )); then
             echo "• Some warnings exist but the stack should be usable."
             # Special case for AIPerf warning when benchmark was not requested
             if [[ " ${RESULTS[*]} " == *"AIPerf not found"* ]] && ! $RUN_BENCHMARK; then
                 echo "  (AIPerf warning is expected if you did not pass --with-aiperf to the setup script.)"
+            fi
+            # vLLM server not running is a common/expected warning (not a setup failure)
+            local vllm_server_warn=false
+            if [[ "$ENGINE" == "vllm" ]]; then
+                for r in "${RESULTS[@]}"; do
+                    case "$r" in
+                        WARN*vLLM*API*) vllm_server_warn=true ;;
+                        WARN*"Could not list vLLM models"*) vllm_server_warn=true ;;
+                        WARN*"No obvious"*serve*) vllm_server_warn=true ;;
+                    esac
+                done
+            fi
+            if $vllm_server_warn; then
+                echo "• vLLM server not detected (this is expected until you start it):"
+                echo "    source $VLLM_VENV/bin/activate && vllm serve <hf-model> --port 8000"
+                echo "  (Use a HF repo ID e.g. ibm-granite/granite-4.0-micro or Qwen/Qwen2.5-7B-Instruct)"
+                echo "  Then re-run this validate with --engine vllm to fully check the vLLM stack."
             fi
         else
             echo "• Environment looks healthy for AIPerf on macOS."
@@ -462,15 +635,25 @@ generate_report() {
         if $RUN_BENCHMARK && (( FAILED == 0 )); then
             echo ""
             echo "• Full benchmark example:"
+            local bench_url="http://localhost:11434"
+            if [[ "$ENGINE" == "vllm" ]]; then bench_url="http://localhost:8000/v1"; fi
             echo "  aiperf profile --model $TARGET_MODEL --streaming --endpoint-type chat \\"
-            echo "      --tokenizer $TOKENIZER --url http://localhost:11434 --request-count 10"
+            echo "      --tokenizer $TOKENIZER --url $bench_url --request-count 10"
             echo "  # For Qwen3.6-35B-A3B (qwen3.6:35b): use TOKENIZER=Qwen/Qwen3.6-35B-A3B"
             echo "  # Add --use-server-token-count if tokenizer fails to load"
+            if [[ "$ENGINE" == "vllm" ]]; then
+                echo "  # vLLM was used; make sure server is up: source $VLLM_VENV/bin/activate && vllm serve ..."
+            fi
         fi
 
         echo ""
         echo "• macOS tips:"
-        echo "  - Keep the Ollama menu bar app running for best experience."
+        if [[ "$ENGINE" == "vllm" ]]; then
+            echo "  - vLLM Metal server must be running (separate from Ollama)."
+            echo "  - Activate its venv before 'vllm serve' or using its CLI."
+        else
+            echo "  - Keep the Ollama menu bar app running for best experience."
+        fi
         echo "  - Docker Desktop must be running for any containerized workflows."
         echo "  - On Apple Silicon, performance is generally excellent with unified memory."
         echo ""
@@ -486,10 +669,23 @@ generate_report() {
 # =============================================================================
 
 main() {
-    print_header "Post-Installation Validation for Ollama + AIPerf (macOS)"
+    print_header "Post-Installation Validation for Ollama/vLLM + AIPerf (macOS)"
 
     log "Target model : $TARGET_MODEL"
+    log "Engine       : $ENGINE"
     log "Benchmark    : $(if $RUN_BENCHMARK && ! $QUICK_MODE; then echo 'ENABLED'; else echo 'DISABLED'; fi)"
+
+    if [[ "$ENGINE" == "vllm" ]]; then
+        if [[ -n "${VLLM_MODEL:-}" ]]; then
+            TARGET_MODEL="$VLLM_MODEL"
+            log "Target model (overridden by VLLM_MODEL): $TARGET_MODEL"
+        fi
+        # Many users start with ollama-style TARGET_MODEL; for vLLM prefer the HF repo ID
+        if [[ "$TARGET_MODEL" != *"/"* ]]; then
+            info "Note: For vLLM (especially with LMCache), TARGET_MODEL should be a Hugging Face repo ID (e.g. ibm-granite/granite-4.0-micro or Qwen/Qwen2.5-7B-Instruct)."
+            info "      Override with: TARGET_MODEL=ibm-granite/granite-4.0-micro VLLM_MODEL=... ./validate... --engine vllm"
+        fi
+    fi
 
     # Quick platform guard
     if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -498,7 +694,7 @@ main() {
 
     test_environment
     test_docker
-    test_ollama_service
+    test_inference_service
     test_model
     test_aiperf
     run_light_benchmark

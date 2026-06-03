@@ -49,6 +49,16 @@ TOKENIZER="${TOKENIZER:-ibm-granite/granite-4.0-micro}"
 VENV_DIR="${VENV_DIR:-$HOME/venv}"
 AIPERF_EXTRAS="${AIPERF_EXTRAS:-}"
 
+# vLLM support (especially for macOS via vllm-metal for more server tuning options with aiperf)
+VLLM_VENV="${VLLM_VENV:-$HOME/.venv-vllm-metal}"
+INSTALL_VLLM=false
+VLLM_MODEL="${VLLM_MODEL:-${TOKENIZER:-ibm-granite/granite-4.0-micro}}"  # HF repo id for vLLM (defaults to matching the tokenizer; override for other models)
+
+# LMCache (KV cache offloading/sharing for vLLM; full support Linux CUDA, CLI-only on macOS)
+LMCACHE_VENV="${LMCACHE_VENV:-$HOME/.venv-lmcache}"
+INSTALL_LMCACHE=false
+LMCACHE_MODE="${LMCACHE_MODE:-cli}"  # cli (any OS) or full (Linux CUDA recommended)
+
 # Minimum requirements
 MIN_DISK_GB=20
 MIN_RAM_GB=8
@@ -64,6 +74,8 @@ INSTALL_AIPERF=false
 REPORT_ONLY=false
 FORCE=false
 INSTALL_TOOLS=false
+INSTALL_VLLM=false
+INSTALL_LMCACHE=false
 
 CHECK_PASSED=0
 CHECK_WARNED=0
@@ -201,6 +213,8 @@ while [[ $# -gt 0 ]]; do
         --skip-model)          SKIP_MODEL=true; shift ;;
         --with-aiperf)         INSTALL_AIPERF=true; shift ;;
         --install-tools)       INSTALL_TOOLS=true; shift ;;
+        --with-vllm)           INSTALL_VLLM=true; shift ;;
+        --with-lmcache)        INSTALL_LMCACHE=true; shift ;;
         --report-only)         REPORT_ONLY=true; shift ;;
         --force)               FORCE=true; shift ;;
         -h|--help)
@@ -214,6 +228,8 @@ Options:
   --skip-model         Do not pull the target model
   --with-aiperf        Create venv and install AIPerf (requires Python 3.10–3.13; script will install python@3.12 via brew if needed)
   --install-tools      Install useful tools via Homebrew (btop, lazydocker, lazygit)
+  --with-vllm          Install vLLM (on macOS: vllm-metal for Apple Silicon via official installer; enables more tuning than Ollama when using aiperf)
+  --with-lmcache       Install LMCache (macOS: lmcache-cli for remote server/CLI; Linux: full for vLLM KV cache offloading per https://docs.lmcache.ai)
   --report-only        Run pre-flight checks and print report only (no changes)
   --force              Proceed even if some pre-checks fail
   -h, --help           Show this help
@@ -224,7 +240,13 @@ Environment variables:
 
 Examples:
   ./setup-ollama-aiperf-macos.sh --yes --with-aiperf --install-tools
+  ./setup-ollama-aiperf-macos.sh --yes --with-vllm
+  ./setup-ollama-aiperf-macos.sh --yes --with-vllm --with-lmcache
   TARGET_MODEL="qwen2.5:7b" TOKENIZER="Qwen/Qwen2.5-7B-Instruct" ./setup-ollama-aiperf-macos.sh --yes
+  # For vLLM, prefer HF model ids:
+  VLLM_MODEL="Qwen/Qwen2.5-7B-Instruct" ./setup-ollama-aiperf-macos.sh --yes --with-vllm
+  # LMCache (for KV cache with vLLM):
+  ./setup-ollama-aiperf-macos.sh --yes --with-vllm --with-lmcache
 EOF
             exit 0
             ;;
@@ -337,6 +359,14 @@ run_preflight_checks() {
         record_check "FAIL" "Ollama install server" "unreachable"
     fi
 
+    if $INSTALL_VLLM; then
+        if curl -fsSL --max-time 8 https://raw.githubusercontent.com/vllm-project/vllm-metal/main/install.sh -o /dev/null 2>/dev/null; then
+            record_check "PASS" "vLLM Metal install server" "reachable"
+        else
+            record_check "FAIL" "vLLM Metal install server" "unreachable (needed for --with-vllm)"
+        fi
+    fi
+
     # --- Conflicting / existing installs ---
     if command_exists docker; then
         local dver
@@ -411,8 +441,14 @@ run_preflight_checks() {
     # --- GPU / Silicon info ---
     if [[ "$arch" == "arm64" ]]; then
         record_check "PASS" "Apple Silicon GPU" "Unified memory architecture (excellent for LLMs)"
+        if $INSTALL_VLLM; then
+            record_check "PASS" "vLLM Metal" "Will install (requires arm64 + Python 3.12 native)"
+        fi
     else
         record_check "PASS" "GPU" "Intel Mac (no dedicated GPU acceleration for Ollama)"
+        if $INSTALL_VLLM; then
+            record_check "WARN" "vLLM Metal" "Requested but vLLM Metal requires Apple Silicon arm64; will skip at install time"
+        fi
     fi
 
     echo ""
@@ -468,6 +504,12 @@ show_planned_actions() {
     fi
     if $INSTALL_AIPERF; then
         echo "  • Create Python venv at $VENV_DIR and install AIPerf"
+    fi
+    if $INSTALL_VLLM; then
+        echo "  • Install vLLM Metal (Apple Silicon) to $VLLM_VENV (for advanced aiperf tuning vs Ollama)"
+    fi
+    if $INSTALL_LMCACHE; then
+        echo "  • Install LMCache (macOS: lmcache-cli to $LMCACHE_VENV or system; full GPU version on Linux)"
     fi
     if $INSTALL_TOOLS; then
         echo "  • Install useful tools via Homebrew (btop, lazydocker, lazygit)"
@@ -650,6 +692,87 @@ pull_model() {
     success "Model ready"
 }
 
+install_vllm_metal() {
+    print_header "PHASE 2.5: vLLM Metal for Apple Silicon (macOS)"
+
+    if [[ "$(uname -m)" != "arm64" ]]; then
+        warn "vLLM Metal requires Apple Silicon (arm64). Current arch: $(uname -m). Skipping."
+        return
+    fi
+
+    if [[ -x "$VLLM_VENV/bin/vllm" ]]; then
+        success "vLLM Metal already installed ($VLLM_VENV/bin/vllm present)"
+        return
+    fi
+
+    log "Installing vLLM Metal via official installer (https://github.com/vllm-project/vllm-metal)..."
+    log "This provides a high-performance vLLM backend using MLX on Apple Silicon."
+    log "Requires native arm64 Python 3.12 (installer will help set up venv at $VLLM_VENV)."
+
+    # Ensure a suitable python is around; installer prefers 3.12 arm64
+    if command_exists brew && ! command_exists python3.12; then
+        log "Installing python@3.12 via Homebrew (required for vLLM Metal)..."
+        brew install python@3.12 --quiet || warn "python@3.12 install via brew had issues; vllm-metal installer may still succeed or guide you."
+    fi
+
+    curl -fsSL https://raw.githubusercontent.com/vllm-project/vllm-metal/main/install.sh | bash
+
+    if [[ -x "$VLLM_VENV/bin/vllm" ]]; then
+        success "vLLM Metal installed successfully."
+        info "Activate with: source $VLLM_VENV/bin/activate"
+        info "Start server e.g.: vllm serve \$VLLM_MODEL --port 8000   (or any supported HF model id)"
+        info "Then use aiperf with --url http://localhost:8000/v1 (more tuning knobs than Ollama)"
+    else
+        warn "Installer finished but $VLLM_VENV/bin/vllm not found. Review any messages from the installer above."
+        info "You can re-run the installer manually: curl -fsSL https://raw.githubusercontent.com/vllm-project/vllm-metal/main/install.sh | bash"
+    fi
+}
+
+install_lmcache_macos() {
+    print_header "PHASE 2.6: LMCache (macOS)"
+
+    # On macOS (no CUDA), we install the lightweight CLI-only package which works on any OS for querying/benchmarking remote LMCache servers.
+    # Full LMCache (with c_ops etc) requires Linux + NVIDIA GPU + CUDA per https://docs.lmcache.ai/getting_started/installation.html
+    # We still allow installing 'lmcache' package if user wants (may have limited functionality).
+
+    if [[ -x "$LMCACHE_VENV/bin/lmcache" || -x "$LMCACHE_VENV/bin/python" && -n "$( $LMCACHE_VENV/bin/python -c 'import lmcache; print(1)' 2>/dev/null || true )" ]]; then
+        success "LMCache already present in $LMCACHE_VENV (or lmcache-cli)"
+        return
+    fi
+
+    log "Installing LMCache CLI (lmcache-cli) for macOS / no-CUDA use. For full features use Linux + CUDA + vLLM integration."
+    log "See compatibility: https://docs.lmcache.ai/getting_started/installation.html#compatibility-matrix"
+
+    # Use the aiperf compatible python if possible, or system; create venv if not exist
+    local PYTHON_BIN
+    PYTHON_BIN=$(find_or_install_compatible_python 2>/dev/null || echo python3)
+
+    if [[ ! -d "$LMCACHE_VENV" ]]; then
+        log "Creating LMCache venv at $LMCACHE_VENV using $PYTHON_BIN"
+        "$PYTHON_BIN" -m venv "$LMCACHE_VENV"
+    fi
+
+    # shellcheck disable=SC1091
+    source "$LMCACHE_VENV/bin/activate" 2>/dev/null || true
+
+    python -m pip install --upgrade pip --quiet --no-cache-dir
+    python -m pip install lmcache-cli --quiet --no-cache-dir
+
+    # Optionally install full lmcache too (for future or if user has other backends)
+    if [[ "${INSTALL_LMCACHE_FULL:-false}" == "true" ]]; then
+        python -m pip install lmcache --quiet --no-cache-dir || warn "Full lmcache install may have failed (expected without CUDA)"
+    fi
+
+    if command -v lmcache >/dev/null 2>&1 || python -c "import lmcache; print('lmcache imported')" 2>/dev/null; then
+        success "LMCache CLI installed. 'lmcache' command available after activate $LMCACHE_VENV/bin/activate"
+        info "For full LMCache + vLLM on Linux: pip install lmcache (in vLLM env), then use lmcache server + vllm --kv-transfer-config ..."
+    else
+        warn "LMCache install may not have completed cleanly."
+    fi
+
+    deactivate 2>/dev/null || true
+}
+
 setup_aiperf() {
     if ! $INSTALL_AIPERF; then
         return
@@ -761,6 +884,9 @@ generate_deployment_report() {
         if $INSTALL_AIPERF && [[ -x "$VENV_DIR/bin/aiperf" ]]; then
             echo "AIPerf:   $("$VENV_DIR/bin/aiperf" --version 2>/dev/null || echo 'installed')"
         fi
+        if $INSTALL_LMCACHE; then
+            echo "LMCache:  (see venv $LMCACHE_VENV ; use 'lmcache' CLI after activate)"
+        fi
         echo ""
         echo "=== OLLAMA STATUS ==="
         echo "Ollama.app present: $( [[ -d /Applications/Ollama.app ]] && echo 'yes' || echo 'no' )"
@@ -769,6 +895,33 @@ generate_deployment_report() {
         echo "=== MODEL STATUS ==="
         ollama list 2>/dev/null || echo "ollama list failed (is the server running?)"
         echo ""
+        if $INSTALL_VLLM; then
+            echo "=== VLLM STATUS ==="
+            echo "vLLM Metal venv: $VLLM_VENV"
+            if [[ -x "$VLLM_VENV/bin/vllm" ]]; then
+                echo "vLLM binary: present"
+                source "$VLLM_VENV/bin/activate" 2>/dev/null || true
+                "$VLLM_VENV/bin/vllm" --version 2>/dev/null || echo "vllm (version check after source)"
+                deactivate 2>/dev/null || true
+            else
+                echo "vLLM binary: not found in venv (install may have had issues)"
+            fi
+            echo "To serve: source $VLLM_VENV/bin/activate && vllm serve ${VLLM_MODEL} --port 8000"
+            echo ""
+        fi
+        if $INSTALL_LMCACHE; then
+            echo "=== LMCACHE STATUS ==="
+            echo "LMCache venv: $LMCACHE_VENV"
+            if [[ -x "$LMCACHE_VENV/bin/lmcache" || -f "$LMCACHE_VENV/bin/python" ]]; then
+                echo "LMCache CLI: present (activate to use 'lmcache' or python -m lmcache)"
+                # try version
+                (source "$LMCACHE_VENV/bin/activate" 2>/dev/null || true; python -c 'import lmcache; print("lmcache version:", getattr(lmcache, "__version__", "unknown"))' 2>/dev/null || echo "lmcache import ok")
+            else
+                echo "LMCache: install may have had issues"
+            fi
+            echo "For vLLM integration (Linux mainly): lmcache server + vllm --kv-transfer-config ..."
+            echo ""
+        fi
         echo "=== CONNECTIVITY ==="
         echo "Ollama API version:"
         curl -s --max-time 5 http://localhost:11434/api/version || echo "FAILED (is Ollama running?)"
@@ -794,6 +947,22 @@ generate_deployment_report() {
         echo "      --tokenizer $TOKENIZER --url http://localhost:11434 --request-count 10"
         echo ""
         echo "• To start Ollama server manually if needed: ollama serve"
+        if $INSTALL_VLLM; then
+            echo ""
+            echo "• vLLM (for more tuning options with aiperf than Ollama):"
+            echo "  source $VLLM_VENV/bin/activate"
+            echo "  vllm serve ${VLLM_MODEL} --port 8000"
+            echo "  # then benchmark:"
+            echo "  aiperf profile --model ${VLLM_MODEL} --streaming --endpoint-type chat \\"
+            echo "      --tokenizer $TOKENIZER --url http://localhost:8000/v1 --request-count 10"
+        fi
+        if $INSTALL_LMCACHE; then
+            echo ""
+            echo "• LMCache (KV cache layer for vLLM):"
+            echo "  source $LMCACHE_VENV/bin/activate"
+            echo "  # Start server or use with vLLM per https://docs.lmcache.ai (MP mode recommended)"
+            echo "  lmcache server --l1-size-gb 10 &"
+        fi
         echo "• Useful tools (if installed): btop, lazydocker, lazygit"
         echo ""
         echo "=== END OF REPORT ==="
@@ -808,11 +977,13 @@ generate_deployment_report() {
 # =============================================================================
 
 main() {
-    print_header "Ollama + Docker Desktop + AIPerf Full Deployment (macOS)"
+    print_header "Ollama/vLLM + LMCache + Docker Desktop + AIPerf Full Deployment (macOS)"
 
     log "Target model: $TARGET_MODEL"
     log "Mode: $(if $REPORT_ONLY; then echo "REPORT ONLY"; elif $NON_INTERACTIVE; then echo "NON-INTERACTIVE"; else echo "INTERACTIVE"; fi)"
     log "Install tools: $INSTALL_TOOLS"
+    log "Install vLLM: $INSTALL_VLLM"
+    log "Install LMCache: $INSTALL_LMCACHE"
 
     # Early hard check
     if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -857,6 +1028,12 @@ main() {
     install_docker_desktop
     install_ollama_macos
     pull_model
+    if $INSTALL_VLLM; then
+        install_vllm_metal
+    fi
+    if $INSTALL_LMCACHE; then
+        install_lmcache_macos
+    fi
     setup_aiperf
     install_useful_tools
 

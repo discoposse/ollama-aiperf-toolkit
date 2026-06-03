@@ -48,6 +48,8 @@ SKIP_MODEL=false
 INSTALL_AIPERF=false
 REPORT_ONLY=false
 FORCE=false
+INSTALL_VLLM=false  # placeholder
+INSTALL_LMCACHE=false
 
 CHECK_PASSED=0
 CHECK_WARNED=0
@@ -112,6 +114,8 @@ while [[ $# -gt 0 ]]; do
         --skip-model) SKIP_MODEL=true; shift ;;
         --with-aiperf) INSTALL_AIPERF=true; shift ;;
         --install-tools) INSTALL_TOOLS=true; shift ;;
+        --with-vllm) INSTALL_VLLM=true; shift ;;  # placeholder (manual vLLM on Arch)
+        --with-lmcache) INSTALL_LMCACHE=true; shift ;;
         --report-only) REPORT_ONLY=true; shift ;;
         --force) FORCE=true; shift ;;
         -h|--help)
@@ -125,6 +129,7 @@ Options:
   --skip-model        Skip pulling the target model
   --with-aiperf       Install AIPerf in a venv
   --install-tools     Install useful tools (btop, lazydocker, lazygit, nvtop)
+  --with-lmcache      Install LMCache (pip; for vLLM KV cache; Linux CUDA focused)
   --report-only       Run pre-flight checks only (no changes)
   --force             Continue even with failed checks
   -h, --help          Show help
@@ -552,6 +557,9 @@ main() {
     configure_groups
     install_ollama
     pull_model
+    if $INSTALL_LMCACHE; then
+        install_lmcache_linux   # reuse/adapt; may need arch-specific CUDA/ROCm pkgs
+    fi
     setup_aiperf
     install_useful_tools
 
@@ -561,6 +569,16 @@ main() {
     if $NEED_RELOGIN; then
         warn "Log out and back in to activate new group memberships."
     fi
+}
+
+install_lmcache_linux() {
+    print_header "LMCache (omarchy/arch - see ubuntu script for full)"
+    local venv="${VENV_DIR:-$HOME/.venv-lmcache}"
+    [[ -d "$venv" ]] || python3 -m venv "$venv"
+    source "$venv/bin/activate" 2>/dev/null || true
+    pip install --upgrade pip lmcache || warn "pip lmcache may need CUDA setup or source build on Arch"
+    deactivate 2>/dev/null || true
+    success "LMCache attempted in $venv. For vLLM integration follow https://docs.lmcache.ai"
 }
 
 main "$@"

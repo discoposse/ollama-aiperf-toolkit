@@ -9,7 +9,9 @@
 [![AIPerf Compatible](https://img.shields.io/badge/AIPerf-Compatible-success)](https://github.com/ai-dynamo/aiperf)
 [![Made for Developers](https://img.shields.io/badge/Made%20for-Developers%20%26%20AI%20Engineers-lightgrey)](https://github.com/discoposse/ollama-aiperf-toolkit)
 
-A collection of well-tested, production-ready scripts to install, configure, and validate **Ollama + Docker + AIPerf** on Linux and macOS machines.
+A collection of well-tested, production-ready scripts to install, configure, and validate **Ollama or vLLM + Docker + AIPerf** on Linux and macOS machines.
+
+vLLM (via vllm-metal on macOS) is supported as an alternative inference engine when you need the extra tuning knobs that aiperf can drive beyond what Ollama exposes.
 
 This toolkit supports multiple environments:
 
@@ -37,9 +39,9 @@ These scripts solve that by providing:
 
 | Distribution       | Status     | Recommended Script                          | Notes |
 |--------------------|------------|---------------------------------------------|-------|
-| **macOS 14+**      | ✅ Full    | `macos-aiperf-full-setup.sh`                | Apple Silicon recommended; Docker Desktop + Ollama.app |
-| **Omarchy Linux**  | ✅ Full    | `omarchy-aiperf-full-setup.sh`              | Best support + extra tooling |
-| **Ubuntu 22.04+**  | ✅ Full    | `setup-ollama-aiperf.sh`                    | Includes Snap conflict handling |
+| **macOS 14+**      | ✅ Full    | `macos-aiperf-full-setup.sh` or top-level `./install.sh` (menu) | Apple Silicon; vLLM-metal + lmcache-cli |
+| **Omarchy Linux**  | ✅ Full    | `omarchy-aiperf-full-setup.sh` or `./install.sh` | + LMCache for vLLM |
+| **Ubuntu 22.04+**  | ✅ Full    | `setup-ollama-aiperf.sh` or `./install.sh`  | Snap handling + LMCache |
 | **Other Arch**     | ✅ Good    | `setup-ollama-aiperf-omarchy.sh`            | Works on vanilla Arch |
 | **Other Debian**   | ⚠️ Partial | `setup-ollama-aiperf.sh` (Ubuntu scripts)   | May need minor tweaks |
 | Fedora / RHEL      | 🚧 Planned | —                                           | Contributions welcome |
@@ -48,6 +50,7 @@ These scripts solve that by providing:
 
 ```
 ollama-aiperf-toolkit/
+├── install.sh                 # NEW: interactive menu (complete/partial/reinstall/validate + LMCache choices)
 ├── README.md
 ├── LICENSE
 ├── CONTRIBUTING.md
@@ -65,6 +68,8 @@ ollama-aiperf-toolkit/
 │       ├── setup-ollama-aiperf-omarchy.sh
 │       ├── validate-ollama-aiperf-omarchy.sh
 │       └── omarchy-aiperf-full-setup.sh
+# vLLM + LMCache support lives inside the platform scripts (and via ENGINE/URL + --with-*-lmcache in full setups)
+# New recommended entrypoint: ./install.sh (interactive menu for complete/partial/reinstall/validate)
 ├── examples/
 │   ├── README.md
 │   └── benchmark-examples.sh
@@ -96,11 +101,56 @@ chmod +x macos-aiperf-full-setup.sh setup-ollama-aiperf-macos.sh validate-ollama
 # Recommended one-command setup (installs via official methods + Homebrew tools)
 ./macos-aiperf-full-setup.sh --yes --with-aiperf --install-tools
 
+# For vLLM (advanced tuning) instead:
+# ./macos-aiperf-full-setup.sh --yes --with-vllm --with-aiperf
+
 # After ensuring Docker Desktop is running (first launch: accept license + wait for engine):
 ./validate-ollama-aiperf-macos.sh --with-benchmark
 ```
 
 > **Note for macOS:** The scripts detect and respect an existing full Docker Desktop installation (whether installed via official DMG or Homebrew cask) and will not force a re-install. Docker Desktop must be running for `docker` commands and the daemon to be responsive. The first run of a new Docker Desktop install requires accepting the license in the GUI. Ollama is installed via the official app (menu bar + CLI).
+
+### vLLM Support (for advanced aiperf tuning)
+
+Ollama is great for simplicity, but **vLLM** exposes many more server-side tuning options (quantization, paged attention scheduling, tensor parallelism where available, etc.) that aiperf can exercise.
+
+- **macOS (Apple Silicon):** Use `--with-vllm` (installs [vllm-metal](https://github.com/vllm-project/vllm-metal) into `~/.venv-vllm-metal`).
+  ```bash
+  ./macos-aiperf-full-setup.sh --yes --with-vllm --with-aiperf
+  # then in another shell / after:
+  source ~/.venv-vllm-metal/bin/activate
+  vllm serve Qwen/Qwen2.5-7B-Instruct --port 8000
+  # benchmark with correct endpoint:
+  aiperf profile --model Qwen/Qwen2.5-7B-Instruct --url http://localhost:8000/v1 ...
+  ```
+  Requires native arm64 Python 3.12.
+
+- **Linux:** vLLM is typically installed via `pip install vllm` (CUDA recommended; CPU is possible but limited). You can pass `ENGINE=vllm URL=http://localhost:8000/v1` to validation/examples, or start the server manually.
+
+- Validation and examples understand `--engine vllm` / `ENGINE=vllm` (defaults to correct port+path) and `--url` override.
+
+See `examples/benchmark-examples.sh` and the validate scripts for ENGINE handling.
+
+### LMCache Support (KV cache offloading & sharing for vLLM)
+
+**LMCache** (https://docs.lmcache.ai) sits in front of vLLM (or SGLang) to reuse KV caches across prompts/requests/sessions, dramatically reducing TTFT and GPU usage for RAG, multi-turn chat, etc.
+
+- **Install via toolkit**: Use `--with-lmcache` (or the new menu `./install.sh`).
+  - **macOS**: Installs `lmcache-cli` (lightweight, no CUDA; good for talking to remote LMCache servers or benchmarking).
+  - **Linux (Ubuntu/Omarchy)**: Installs full `lmcache` (CUDA recommended; matches your vLLM/torch). Supports `lmcache server` + vLLM connectors.
+- **Usage with vLLM** (MP mode recommended):
+  ```
+  # Terminal 1
+  lmcache server --l1-size-gb 20 --chunk-size 256
+  # Terminal 2
+  vllm serve <model> --port 8000 --kv-transfer-config \
+    '{"kv_connector":"LMCacheMPConnector", "kv_role":"kv_both"}'
+  ```
+  See quickstart in the LMCache docs for in-process mode, config via LMCACHE_* env or YAML, and Docker images (lmcache/vllm-openai).
+- **Compatibility**: Check the matrix in the LMCache docs (vLLM 0.16+ etc.). Use matching CUDA wheels.
+- **In this toolkit**: Validation/examples can target the vLLM endpoint as before; LMCache is transparent to aiperf once the serving stack uses it. Use for advanced perf testing of cache hit rates etc.
+
+After install, activate the lmcache venv (`~/.venv-lmcache`) and run `lmcache` or `python -c "import lmcache"`.
 
 ### Ubuntu / Debian-based Systems
 
@@ -115,6 +165,9 @@ chmod +x setup-ollama-aiperf.sh validate-ollama-aiperf.sh
 ```
 
 > **Tip:** Run any script with `--help` to see all available options.
+>
+> **New**: Try the interactive menu for all flows:
+>   `./install.sh`   (from repo root; chooses complete/partial/reinstall/validate, handles LMCache etc.)
 
 ## Features
 
@@ -122,6 +175,8 @@ chmod +x setup-ollama-aiperf.sh validate-ollama-aiperf.sh
 - **Official installation methods only** (no Snap Docker/Ollama)
 - **Automatic user group management** (Linux); macOS uses Docker Desktop + Ollama.app permission model (no groups needed)
 - **Optional AIPerf installation** in a Python virtualenv (AIPerf requires Python 3.10–3.13; scripts will select or install a compatible interpreter where possible)
+- **vLLM support** ( `--with-vllm` on macOS installs vllm-metal; Linux via pip; aiperf examples + validate understand the different endpoint)
+- **LMCache support** (`--with-lmcache`; macOS cli, Linux full for vLLM KV cache; menu-driven install)
 - **Useful tooling** (`btop`, `lazydocker`, `lazygit`; platform-appropriate on macOS via Homebrew)
 - **Platform-specific awareness** (Omarchy update recommendations, macOS Docker Desktop notes, Apple Silicon detection)
 - **Validation scripts** with optional real light benchmarks
@@ -184,7 +239,8 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 Pick the folder under `scripts/` that matches your platform and run the setup script with `--help` to explore the options.
 
-- macOS users: start with `scripts/macos/macos-aiperf-full-setup.sh --help`
+- All users: start with top-level `./install.sh` (interactive menu for complete/partial installs including LMCache, reinstalls, validation)
+- macOS users: `scripts/macos/macos-aiperf-full-setup.sh --help` (add `--with-vllm --with-lmcache`)
 - Omarchy users: see the [detailed Omarchy guide](docs/OMARCHY-AIPERF-README.md) and `scripts/omarchy/omarchy-aiperf-full-setup.sh`
-- Ubuntu: `scripts/ubuntu/setup-ollama-aiperf.sh --help`
+- Ubuntu: `scripts/ubuntu/setup-ollama-aiperf.sh --help` (LMCache via --with-lmcache)
 # ollama-aiperf-toolkit-

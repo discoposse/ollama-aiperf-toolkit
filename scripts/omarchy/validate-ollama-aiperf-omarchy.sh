@@ -30,6 +30,7 @@ TOKENIZER="${TOKENIZER:-ibm-granite/granite-4.0-micro}"
 # For Qwen models override with e.g. "Qwen/Qwen2.5-7B-Instruct" or "Qwen/Qwen3.6-35B-A3B"
 # (must be a valid Hugging Face tokenizer repo. Use --use-server-token-count if it fails)
 VENV_DIR="${VENV_DIR:-$HOME/venv}"
+ENGINE="${ENGINE:-ollama}"
 
 RUN_BENCHMARK=false
 QUICK_MODE=false
@@ -107,6 +108,7 @@ while [[ $# -gt 0 ]]; do
         --with-benchmark|-b) RUN_BENCHMARK=true; shift ;;
         --quick|-q)          QUICK_MODE=true; shift ;;
         --verbose|-v)        VERBOSE=true; shift ;;
+        --engine)            ENGINE="$2"; shift 2 ;;
         -h|--help)
             cat <<EOF
 Omarchy-specific post-install validation for Ollama + AIPerf.

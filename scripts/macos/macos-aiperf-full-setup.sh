@@ -32,6 +32,8 @@ WITH_AIPERF=false
 INSTALL_TOOLS=false
 RUN_VALIDATION=true
 SKIP_MODEL=false
+WITH_VLLM=false
+WITH_LMCACHE=false
 TARGET_MODEL="${TARGET_MODEL:-granite4:350m}"
 
 RED='\033[0;31m'
@@ -72,6 +74,8 @@ while [[ $# -gt 0 ]]; do
         -y|--yes) NON_INTERACTIVE=true; shift ;;
         --with-aiperf) WITH_AIPERF=true; shift ;;
         --install-tools) INSTALL_TOOLS=true; shift ;;
+        --with-vllm) WITH_VLLM=true; shift ;;
+        --with-lmcache) WITH_LMCACHE=true; shift ;;
         --skip-validation) RUN_VALIDATION=false; shift ;;
         --skip-model) SKIP_MODEL=true; shift ;;
         -h|--help)
@@ -84,6 +88,8 @@ Options:
   -y, --yes               Non-interactive mode
   --with-aiperf           Install Python venv + AIPerf
   --install-tools         Install useful tools via Homebrew (btop, lazydocker, lazygit)
+  --with-vllm             Install vLLM (vllm-metal on Apple Silicon) for advanced aiperf tuning options not available with Ollama
+  --with-lmcache          Install LMCache (lmcache-cli on macOS; full for vLLM KV offloading on Linux CUDA)
   --skip-validation       Do not run the validator at the end
   --skip-model            Do not pull the default model during setup
   -h, --help              Show this help
@@ -94,7 +100,13 @@ Environment variables:
 
 Examples:
   ./macos-aiperf-full-setup.sh --yes --with-aiperf --install-tools
+  ./macos-aiperf-full-setup.sh --yes --with-vllm
+  ./macos-aiperf-full-setup.sh --yes --with-vllm --with-lmcache
   TARGET_MODEL="qwen2.5:7b" TOKENIZER="Qwen/Qwen2.5-7B-Instruct" ./macos-aiperf-full-setup.sh --yes
+  # vLLM + aiperf for more server-side tuning knobs:
+  ./macos-aiperf-full-setup.sh --yes --with-vllm --with-aiperf
+  # With LMCache for KV cache reuse with vLLM:
+  ./macos-aiperf-full-setup.sh --yes --with-vllm --with-lmcache --with-aiperf
 EOF
             exit 0
             ;;
@@ -107,11 +119,13 @@ done
 # =============================================================================
 
 main() {
-    print_header "macOS - One-Command Ollama + Docker Desktop + AIPerf Setup"
+    print_header "macOS - One-Command Ollama/vLLM + LMCache + Docker Desktop + AIPerf Setup"
 
     log "Target model: $TARGET_MODEL"
     log "Install AIPerf: $WITH_AIPERF"
     log "Install extra tools: $INSTALL_TOOLS"
+    log "Install vLLM: $WITH_VLLM"
+    log "Install LMCache: $WITH_LMCACHE"
 
     if [[ ! -x "$DEPLOY_SCRIPT" ]]; then
         error "Deployment script not found or not executable: $DEPLOY_SCRIPT"
@@ -123,6 +137,8 @@ main() {
     $NON_INTERACTIVE && DEPLOY_ARGS+=("--yes")
     $WITH_AIPERF && DEPLOY_ARGS+=("--with-aiperf")
     $INSTALL_TOOLS && DEPLOY_ARGS+=("--install-tools")
+    $WITH_VLLM && DEPLOY_ARGS+=("--with-vllm")
+    $WITH_LMCACHE && DEPLOY_ARGS+=("--with-lmcache")
     $SKIP_MODEL && DEPLOY_ARGS+=("--skip-model")
 
     echo ""
@@ -144,6 +160,8 @@ main() {
     echo ""
     echo "  Ollama was installed via the official app and should already be running"
     echo "  (look for the Ollama llama icon in the menu bar)."
+    echo "  If you used --with-vllm, vLLM Metal is installed separately (use its venv to run 'vllm serve')."
+    echo "  If you used --with-lmcache, LMCache CLI is in ~/.venv-lmcache (full features best on Linux CUDA + vLLM)."
     echo ""
     echo "  You generally do NOT need to log out on macOS."
     echo "  If CLI commands are missing, restart your terminal."
@@ -167,6 +185,14 @@ main() {
         print_header "Running Post-Install Validation"
 
         VALIDATE_ARGS=()
+        # IMPORTANT: Do not pass --engine vllm here even if WITH_VLLM.
+        # vLLM (vllm serve) is started *manually* by the user after setup (unlike Ollama.app which auto-starts).
+        # Auto-validation here targets the always-running Ollama + Docker + AIPerf stack.
+        # After you manually `source ~/.venv-vllm-metal/bin/activate && vllm serve <hf-model> --port 8000`,
+        # you can re-run: ./validate-ollama-aiperf-macos.sh --engine vllm [--with-benchmark]
+        if $WITH_VLLM; then
+            log "vLLM Metal CLI installed to venv. Start server manually when ready, then validate with --engine vllm."
+        fi
         if $NON_INTERACTIVE; then
             # In non-interactive mode, run a quick validation without the benchmark
             VALIDATE_ARGS+=("--quick")
@@ -179,28 +205,39 @@ main() {
             fi
         fi
 
-        "$VALIDATE_SCRIPT" "${VALIDATE_ARGS[@]}"
+        if ! "$VALIDATE_SCRIPT" "${VALIDATE_ARGS[@]}"; then
+            warn "Validation reported some issues (see above). Check the saved report and ensure required services are running."
+        fi
     fi
 
     echo ""
     print_header "Setup Complete"
 
-    success "macOS + Ollama + Docker Desktop + AIPerf environment is ready."
+    success "macOS + Ollama/vLLM + Docker Desktop + AIPerf environment is ready."
     echo ""
     echo "Next steps:"
     echo "  1. If Docker Desktop is not yet running, launch it and wait for the engine."
     echo "  2. Activate the venv (if installed):"
     echo "       source ~/venv/bin/activate"
-    echo "  3. Run benchmarks using the examples in the README."
+    echo "  3. If you installed vLLM: source ~/.venv-vllm-metal/bin/activate ; vllm serve <model> --port 8000"
+    echo "  4. If LMCache: source ~/.venv-lmcache/bin/activate ; see lmcache server + vLLM connector config"
+    echo "  5. Run benchmarks using the examples in the README (use correct --url for ollama vs vllm)."
     echo ""
     echo "Useful commands:"
     echo "  ./validate-ollama-aiperf-macos.sh --with-benchmark"
     echo "  ollama list"
     echo "  docker info"
+    if $WITH_VLLM; then
+        echo "  # vLLM (after activate): vllm serve ..."
+    fi
+    if $WITH_LMCACHE; then
+        echo "  # LMCache (after activate): lmcache server ..."
+    fi
     echo ""
     echo "Tips:"
-    echo "  - Keep the Ollama menu bar app running."
+    echo "  - Keep the Ollama menu bar app running (unless using vLLM exclusively)."
     echo "  - On Apple Silicon Macs, performance is excellent."
+    echo "  - Use vLLM (--with-vllm) when you need more inference server tuning options than Ollama exposes for aiperf."
     echo ""
 }
 

@@ -49,6 +49,8 @@ SKIP_MODEL=false
 INSTALL_AIPERF=false
 REPORT_ONLY=false
 FORCE=false
+INSTALL_VLLM=false  # vLLM Linux support is via manual setup + ENGINE/URL for now
+INSTALL_LMCACHE=false
 
 CHECK_PASSED=0
 CHECK_WARNED=0
@@ -124,6 +126,8 @@ while [[ $# -gt 0 ]]; do
         -y|--yes|--assume-yes) NON_INTERACTIVE=true; shift ;;
         --skip-model)          SKIP_MODEL=true; shift ;;
         --with-aiperf)         INSTALL_AIPERF=true; shift ;;
+        --with-vllm)           INSTALL_VLLM=true; shift ;;  # accepted for compatibility; Linux vLLM is manual (pip install vllm + ENGINE=vllm) for now
+        --with-lmcache)        INSTALL_LMCACHE=true; shift ;;
         --report-only)         REPORT_ONLY=true; shift ;;
         --force)               FORCE=true; shift ;;
         -h|--help)
@@ -134,6 +138,8 @@ Options:
   -y, --yes            Non-interactive mode (auto-confirm)
   --skip-model         Do not pull the target model
   --with-aiperf        Create venv and install AIPerf
+  --with-vllm        (placeholder) vLLM on Linux is manual for now; use ENGINE=vllm with validate/examples
+  --with-lmcache     Install LMCache (pip install lmcache in venv; use with vLLM via kv-transfer-config or lmcache server). See https://docs.lmcache.ai
   --report-only        Run pre-flight checks and print report only (no changes)
   --force              Proceed even if some pre-checks fail
   -h, --help           Show this help
@@ -144,6 +150,7 @@ Environment variables:
 
 Examples:
   ./setup-ollama-aiperf.sh --yes --with-aiperf
+  ./setup-ollama-aiperf.sh --yes --with-lmcache
   TARGET_MODEL="qwen2.5:7b" TOKENIZER="Qwen/Qwen2.5-7B-Instruct" ./setup-ollama-aiperf.sh --yes
 EOF
             exit 0
@@ -461,6 +468,54 @@ pull_model() {
     success "Model ready"
 }
 
+install_lmcache_linux() {
+    print_header "PHASE 4.5: LMCache (Linux / CUDA recommended)"
+
+    # LMCache full install for vLLM integration. Requires compatible CUDA, Python, vLLM.
+    # See https://docs.lmcache.ai/getting_started/installation.html
+    # We install into the AIPerf venv if present, else create one, or use current python.
+    # Also support Docker image pull.
+
+    local target_venv="$VENV_DIR"
+    if [[ ! -d "$target_venv" ]]; then
+        target_venv="$HOME/.venv-lmcache"
+    fi
+
+    if [[ -d "$target_venv" ]] && "$target_venv/bin/python" -c 'import lmcache; print("already")' 2>/dev/null | grep -q already; then
+        success "LMCache already installed in $target_venv"
+        return
+    fi
+
+    log "Installing LMCache (full) for Linux. This may require CUDA 12.x+ and matching torch/vLLM."
+    log "If you prefer Docker: docker pull lmcache/vllm-openai (or cu129 variant)"
+
+    local py
+    if [[ -d "$target_venv" ]]; then
+        py="$target_venv/bin/python"
+    else
+        log "Creating venv at $target_venv"
+        python3 -m venv "$target_venv"
+        py="$target_venv/bin/python"
+    fi
+
+    "$py" -m pip install --upgrade pip --quiet
+    # Use uv if available for speed, else pip. Follow stable CUDA 13 example but adapt.
+    if command -v uv >/dev/null 2>&1; then
+        # uv may be outside venv; use python -m
+        "$py" -m pip install lmcache || warn "lmcache pip install had issues; check CUDA/torch compat"
+    else
+        "$py" -m pip install lmcache --quiet || warn "Install may need --extra-index or source for specific CUDA"
+    fi
+
+    if "$target_venv/bin/python" -c 'import lmcache; print("LMCache import OK")' 2>/dev/null; then
+        success "LMCache installed in $target_venv"
+        info "Usage with vLLM: see MP mode in https://docs.lmcache.ai/getting_started/quickstart.html"
+        info "Typical: lmcache server & ; vllm serve <model> --kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\"}' "
+    else
+        warn "LMCache import test failed (may need specific CUDA wheel or source build)."
+    fi
+}
+
 setup_aiperf() {
     if ! $INSTALL_AIPERF; then
         return
@@ -590,6 +645,9 @@ main() {
     configure_docker_group
     install_ollama
     pull_model
+    if $INSTALL_LMCACHE; then
+        install_lmcache_linux
+    fi
     setup_aiperf
 
     generate_deployment_report

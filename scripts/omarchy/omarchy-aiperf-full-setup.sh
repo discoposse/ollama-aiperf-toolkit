@@ -28,6 +28,8 @@ WITH_AIPERF=false
 INSTALL_TOOLS=false
 RUN_VALIDATION=true
 SKIP_MODEL=false
+WITH_VLLM=false
+WITH_LMCACHE=false
 TARGET_MODEL="${TARGET_MODEL:-granite4:350m}"
 
 RED='\033[0;31m'
@@ -68,6 +70,8 @@ while [[ $# -gt 0 ]]; do
         -y|--yes) NON_INTERACTIVE=true; shift ;;
         --with-aiperf) WITH_AIPERF=true; shift ;;
         --install-tools) INSTALL_TOOLS=true; shift ;;
+        --with-vllm) WITH_VLLM=true; shift ;;
+        --with-lmcache) WITH_LMCACHE=true; shift ;;
         --skip-validation) RUN_VALIDATION=false; shift ;;
         --skip-model) SKIP_MODEL=true; shift ;;
         -h|--help)
@@ -103,11 +107,13 @@ done
 # =============================================================================
 
 main() {
-    print_header "Omarchy Linux - One-Command Ollama + AIPerf Setup"
+    print_header "Omarchy Linux - One-Command Ollama/vLLM + LMCache + AIPerf Setup"
 
     log "Target model: $TARGET_MODEL"
     log "Install AIPerf: $WITH_AIPERF"
     log "Install extra tools: $INSTALL_TOOLS"
+    log "Install vLLM: $WITH_VLLM"
+    log "Install LMCache: $WITH_LMCACHE"
 
     if [[ ! -x "$DEPLOY_SCRIPT" ]]; then
         error "Deployment script not found or not executable: $DEPLOY_SCRIPT"
@@ -119,6 +125,8 @@ main() {
     $NON_INTERACTIVE && DEPLOY_ARGS+=("--yes")
     $WITH_AIPERF && DEPLOY_ARGS+=("--with-aiperf")
     $INSTALL_TOOLS && DEPLOY_ARGS+=("--install-tools")
+    $WITH_VLLM && DEPLOY_ARGS+=("--with-vllm")
+    $WITH_LMCACHE && DEPLOY_ARGS+=("--with-lmcache")
     $SKIP_MODEL && DEPLOY_ARGS+=("--skip-model")
 
     echo ""
@@ -156,6 +164,12 @@ main() {
         print_header "Running Post-Install Validation"
 
         VALIDATE_ARGS=()
+        # Note: do not auto --engine vllm here. On Omarchy/Linux, vLLM is typically installed/started manually
+        # (the --with-vllm / --with-lmcache mainly prepares LMCache and docs). Validate the base stack here;
+        # use --engine vllm (and correct URL) manually after starting your vllm serve if desired.
+        if $WITH_VLLM || $WITH_LMCACHE; then
+            log "For vLLM/LMCache usage after setup: start your vllm server (and lmcache if used), then run validate with --engine vllm."
+        fi
         if $NON_INTERACTIVE; then
             # In non-interactive mode, run a quick validation without the benchmark
             VALIDATE_ARGS+=("--quick")
@@ -168,7 +182,9 @@ main() {
             fi
         fi
 
-        "$VALIDATE_SCRIPT" "${VALIDATE_ARGS[@]}"
+        if ! "$VALIDATE_SCRIPT" "${VALIDATE_ARGS[@]}"; then
+            warn "Validation reported some issues (see above). Check the saved report and ensure required services are running."
+        fi
     fi
 
     echo ""

@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One-command orchestrator (`omarchy-aiperf-full-setup.sh`)
 - Rich pre-flight diagnostics and validation scripts
 - Optional AIPerf installation + useful monitoring tools (`btop`, `lazydocker`, etc.)
+- **vLLM support** (especially `--with-vllm` on macOS using vllm-metal; ENGINE=vllm / URL overrides in validate + examples for advanced aiperf tuning beyond Ollama)
+- **LMCache support** (`--with-lmcache`; macOS gets lmcache-cli, Linux gets full for vLLM KV cache offloading/sharing per docs.lmcache.ai; integrated in setups + menu)
+- **Interactive menu-based install flow** (`./install.sh`): complete install, partial/custom (choose Ollama/vLLM/LMCache/AIPerf/tools), reinstall, validation, preflight etc. Platform-aware.
 - Comprehensive documentation and examples
 - MIT license and contribution guidelines
 
