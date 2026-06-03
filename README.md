@@ -5,15 +5,17 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Supports Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%2B-orange)](https://ubuntu.com)
 [![Supports Omarchy](https://img.shields.io/badge/Omarchy-Arch%20Linux-blue)](https://omarchy.org)
+[![Supports macOS](https://img.shields.io/badge/macOS-14%2B-black)](https://apple.com/macos)
 [![AIPerf Compatible](https://img.shields.io/badge/AIPerf-Compatible-success)](https://github.com/ai-dynamo/aiperf)
 [![Made for Developers](https://img.shields.io/badge/Made%20for-Developers%20%26%20AI%20Engineers-lightgrey)](https://github.com/discoposse/ollama-aiperf-toolkit)
 
-A collection of well-tested, production-ready scripts to install, configure, and validate **Ollama + Docker + AIPerf** on Linux machines.
+A collection of well-tested, production-ready scripts to install, configure, and validate **Ollama + Docker + AIPerf** on Linux and macOS machines.
 
-This toolkit supports two popular environments:
+This toolkit supports multiple environments:
 
 - **Ubuntu** (including servers and desktops)
 - **Omarchy Linux** (DHH’s opinionated Arch Linux + Hyprland distribution)
+- **macOS** (14 Sonoma+, Apple Silicon recommended)
 
 ## Why This Exists
 
@@ -26,15 +28,16 @@ Setting up a reliable local inference stack for benchmarking with [AIPerf](https
 
 These scripts solve that by providing:
 
-- Strong pre-flight checks
+- Strong pre-flight checks (platform-aware)
 - Clear, safe installation paths using official methods
 - Post-install validation with optional real benchmarks
-- Omarchy-specific awareness and recommendations
+- Platform-specific awareness (Omarchy updates, macOS Docker Desktop notes, etc.)
 
 ## Supported Environments
 
 | Distribution       | Status     | Recommended Script                          | Notes |
 |--------------------|------------|---------------------------------------------|-------|
+| **macOS 14+**      | ✅ Full    | `macos-aiperf-full-setup.sh`                | Apple Silicon recommended; Docker Desktop + Ollama.app |
 | **Omarchy Linux**  | ✅ Full    | `omarchy-aiperf-full-setup.sh`              | Best support + extra tooling |
 | **Ubuntu 22.04+**  | ✅ Full    | `setup-ollama-aiperf.sh`                    | Includes Snap conflict handling |
 | **Other Arch**     | ✅ Good    | `setup-ollama-aiperf-omarchy.sh`            | Works on vanilla Arch |
@@ -51,6 +54,10 @@ ollama-aiperf-toolkit/
 ├── docs/
 │   └── OMARCHY-AIPERF-README.md
 ├── scripts/
+│   ├── macos/
+│   │   ├── macos-aiperf-full-setup.sh
+│   │   ├── setup-ollama-aiperf-macos.sh
+│   │   └── validate-ollama-aiperf-macos.sh
 │   ├── ubuntu/
 │   │   ├── setup-ollama-aiperf.sh
 │   │   └── validate-ollama-aiperf.sh
@@ -79,6 +86,22 @@ chmod +x omarchy-aiperf-full-setup.sh
 ./validate-ollama-aiperf-omarchy.sh --with-benchmark
 ```
 
+### macOS (Apple Silicon Recommended)
+
+```bash
+cd scripts/macos
+
+chmod +x macos-aiperf-full-setup.sh setup-ollama-aiperf-macos.sh validate-ollama-aiperf-macos.sh
+
+# Recommended one-command setup (installs via official methods + Homebrew tools)
+./macos-aiperf-full-setup.sh --yes --with-aiperf --install-tools
+
+# After ensuring Docker Desktop is running (first launch: accept license + wait for engine):
+./validate-ollama-aiperf-macos.sh --with-benchmark
+```
+
+> **Note for macOS:** The scripts detect and respect an existing full Docker Desktop installation (whether installed via official DMG or Homebrew cask) and will not force a re-install. Docker Desktop must be running for `docker` commands and the daemon to be responsive. The first run of a new Docker Desktop install requires accepting the license in the GUI. Ollama is installed via the official app (menu bar + CLI).
+
 ### Ubuntu / Debian-based Systems
 
 ```bash
@@ -95,12 +118,12 @@ chmod +x setup-ollama-aiperf.sh validate-ollama-aiperf.sh
 
 ## Features
 
-- **Rich pre-flight diagnostics** (OS, resources, port conflicts, existing installs)
+- **Rich pre-flight diagnostics** (OS, resources, port conflicts, existing installs) — platform-aware for Linux and macOS
 - **Official installation methods only** (no Snap Docker/Ollama)
-- **Automatic user group management**
-- **Optional AIPerf installation** in a Python virtualenv
-- **Useful tooling** (`btop`, `lazydocker`, `lazygit`, `nvtop`)
-- **Omarchy-specific awareness** (update recommendations, environment detection)
+- **Automatic user group management** (Linux); macOS uses Docker Desktop + Ollama.app permission model (no groups needed)
+- **Optional AIPerf installation** in a Python virtualenv (AIPerf requires Python 3.10–3.13; scripts will select or install a compatible interpreter where possible)
+- **Useful tooling** (`btop`, `lazydocker`, `lazygit`; platform-appropriate on macOS via Homebrew)
+- **Platform-specific awareness** (Omarchy update recommendations, macOS Docker Desktop notes, Apple Silicon detection)
 - **Validation scripts** with optional real light benchmarks
 - **Detailed reports** saved to `~/aiperf-*-report-*.txt`
 
@@ -143,7 +166,9 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 **Ready to get started?**
 
-Pick the folder under `scripts/` that matches your distribution and run the setup script with `--help` to explore the options.
+Pick the folder under `scripts/` that matches your platform and run the setup script with `--help` to explore the options.
 
-For Omarchy users, we recommend starting with the [detailed Omarchy guide](docs/OMARCHY-AIPERF-README.md).
+- macOS users: start with `scripts/macos/macos-aiperf-full-setup.sh --help`
+- Omarchy users: see the [detailed Omarchy guide](docs/OMARCHY-AIPERF-README.md) and `scripts/omarchy/omarchy-aiperf-full-setup.sh`
+- Ubuntu: `scripts/ubuntu/setup-ollama-aiperf.sh --help`
 # ollama-aiperf-toolkit-

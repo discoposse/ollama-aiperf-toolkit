@@ -392,8 +392,11 @@ setup_aiperf() {
 
     # shellcheck disable=SC1091
     source "$VENV_DIR/bin/activate"
-    pip install --upgrade pip -q
-    pip install "aiperf${AIPERF_EXTRAS:+[$AIPERF_EXTRAS]}" -q
+    # Use python -m pip for robustness inside venv; --no-cache-dir avoids
+    # "Cache entry deserialization failed" warnings (common with mixed
+    # Python/pip cache states or newer pip versions).
+    python -m pip install --upgrade pip --quiet --no-cache-dir
+    python -m pip install "aiperf${AIPERF_EXTRAS:+[$AIPERF_EXTRAS]}" --quiet --no-cache-dir
     success "AIPerf installed: $(aiperf --version)"
     deactivate || true
 }

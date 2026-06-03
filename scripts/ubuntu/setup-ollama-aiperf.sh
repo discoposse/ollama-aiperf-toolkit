@@ -475,11 +475,14 @@ setup_aiperf() {
     source "$VENV_DIR/bin/activate"
 
     log "Installing/Upgrading AIPerf..."
-    pip install --upgrade pip -q
+    # Use python -m pip for robustness inside venv; --no-cache-dir avoids
+    # "Cache entry deserialization failed" warnings (common with mixed
+    # Python/pip cache states or newer pip versions).
+    python -m pip install --upgrade pip --quiet --no-cache-dir
     if [[ -n "$AIPERF_EXTRAS" ]]; then
-        pip install "aiperf[$AIPERF_EXTRAS]" -q
+        python -m pip install "aiperf[$AIPERF_EXTRAS]" --quiet --no-cache-dir
     else
-        pip install aiperf -q
+        python -m pip install aiperf --quiet --no-cache-dir
     fi
 
     success "AIPerf installed: $(aiperf --version)"
