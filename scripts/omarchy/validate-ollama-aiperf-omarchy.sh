@@ -46,6 +46,7 @@ declare -a RESULTS=()
 
 IS_OMARCHY=false
 OMARCHY_VERSION=""
+START_TIME=$(date +%s)
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'

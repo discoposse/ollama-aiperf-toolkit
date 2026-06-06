@@ -342,6 +342,13 @@ configure_groups() {
     else
         success "Already in docker group"
     fi
+}
+
+add_ollama_group() {
+    if ! getent group ollama &>/dev/null; then
+        warn "ollama group not found yet (Ollama may not have created it)"
+        return
+    fi
 
     if ! groups "$USER" | grep -qw ollama; then
         log "Adding $USER to ollama group..."
@@ -368,6 +375,8 @@ install_ollama() {
         sudo systemctl enable --now ollama
     fi
     success "Ollama service: $(systemctl is-active ollama 2>/dev/null || echo 'unknown')"
+
+    add_ollama_group
 }
 
 pull_model() {
@@ -383,6 +392,7 @@ pull_model() {
     if groups "$USER" | grep -qw ollama; then
         ollama pull "$TARGET_MODEL"
     else
+        warn "ollama group not active in this shell. Using sudo..."
         sudo ollama pull "$TARGET_MODEL"
     fi
     success "Model $TARGET_MODEL ready"
@@ -542,6 +552,10 @@ main() {
     run_preflight_checks
 
     if ! print_check_summary; then
+        if $REPORT_ONLY; then
+            success "Pre-flight complete. No changes made."
+            return 0
+        fi
         $FORCE || exit 1
     fi
 

@@ -44,10 +44,10 @@ detect_platform() {
     fi
     if [[ -f /etc/os-release ]]; then
         . /etc/os-release
-        if [[ "$ID" == "ubuntu" || "$ID_LIKE" =~ debian ]]; then
+        if [[ "${ID:-}" == "ubuntu" || "${ID_LIKE:-}" =~ debian ]]; then
             echo "ubuntu"
             return
-        elif [[ "$ID" == "arch" || -n "${OMARCHY:-}" || -d "$HOME/.local/share/omarchy" ]]; then
+        elif [[ "${ID:-}" == "arch" || -n "${OMARCHY:-}" || -d "$HOME/.local/share/omarchy" ]]; then
             echo "omarchy"
             return
         fi
@@ -57,18 +57,19 @@ detect_platform() {
 
 PLATFORM=$(detect_platform)
 case "$PLATFORM" in
-    macos)   SCRIPT_DIR="scripts/macos" ; FULL_SCRIPT="macos-aiperf-full-setup.sh" ; VALIDATE_SCRIPT="validate-ollama-aiperf-macos.sh" ;;
-    ubuntu)  SCRIPT_DIR="scripts/ubuntu" ; FULL_SCRIPT="setup-ollama-aiperf.sh" ; VALIDATE_SCRIPT="validate-ollama-aiperf.sh" ;;
-    omarchy) SCRIPT_DIR="scripts/omarchy" ; FULL_SCRIPT="omarchy-aiperf-full-setup.sh" ; VALIDATE_SCRIPT="validate-ollama-aiperf-omarchy.sh" ;;
+    macos)   SCRIPT_DIR="scripts/macos" ; FULL_SCRIPT="macos-aiperf-full-setup.sh" ; SETUP_SCRIPT="setup-ollama-aiperf-macos.sh" ; VALIDATE_SCRIPT="validate-ollama-aiperf-macos.sh" ;;
+    ubuntu)  SCRIPT_DIR="scripts/ubuntu" ; FULL_SCRIPT="setup-ollama-aiperf.sh" ; SETUP_SCRIPT="setup-ollama-aiperf.sh" ; VALIDATE_SCRIPT="validate-ollama-aiperf.sh" ;;
+    omarchy) SCRIPT_DIR="scripts/omarchy" ; FULL_SCRIPT="omarchy-aiperf-full-setup.sh" ; SETUP_SCRIPT="setup-ollama-aiperf-omarchy.sh" ; VALIDATE_SCRIPT="validate-ollama-aiperf-omarchy.sh" ;;
     *)       error "Unsupported platform: $PLATFORM. Supported: macOS, Ubuntu, Omarchy/Arch."; exit 1 ;;
 esac
 
-cd "$(dirname "$0")" || true
+REPO_ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$REPO_ROOT" || true
 
 show_main_menu() {
     print_header "Ollama / vLLM / LMCache + AIPerf Toolkit - Installer Menu"
     echo "Platform detected: $PLATFORM"
-    echo "Working in: $(pwd)/$SCRIPT_DIR"
+    echo "Working in: $REPO_ROOT/$SCRIPT_DIR"
     echo ""
     echo "Choose an action:"
     echo "  1) Complete install (Ollama + vLLM + LMCache + AIPerf + tools) [recommended for most]"
@@ -147,9 +148,10 @@ run_validate() {
 
 run_preflight() {
     print_header "Preflight / Status"
-    cd "$SCRIPT_DIR"
-    chmod +x "$FULL_SCRIPT" 2>/dev/null || true
-    ./"$FULL_SCRIPT" --report-only
+    pushd "$SCRIPT_DIR" >/dev/null || return
+    chmod +x "$SETUP_SCRIPT" 2>/dev/null || true
+    ./"$SETUP_SCRIPT" --report-only || true
+    popd >/dev/null || true
     echo ""
     log "You can also run the validate script for more checks."
 }
