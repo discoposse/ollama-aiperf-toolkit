@@ -1,0 +1,2768 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Trace Explorer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05070c; overflow: hidden;
+               font: 13px/1.4 -apple-system, "SF Mono", Menlo, sans-serif; color: #9fb2c8; }
+  #c { display: block; width: 100%; height: 100%; }
+  #views { position: fixed; left: 16px; top: 14px; display: flex; flex-wrap: wrap; gap: 8px;
+            max-width: 520px; z-index: 5; }
+  #views button { border-radius: 8px; border: 1px solid #2a3a4f; background: #14202e; color: #9fb2c8;
+                  padding: 8px 14px; cursor: pointer; font: 12px Menlo, monospace; }
+  #views button.active { color: #e8eef6; border-color: #e8814a; background: #1c2a3c; }
+  #hud { position: fixed; left: 16px; top: 58px; user-select: none; pointer-events: none; max-width: 640px; }
+  #hud h1 { font-size: 15px; font-weight: 600; color: #e8eef6; margin: 0 0 4px; }
+  #hud .sub { font-size: 11.5px; color: #6e8096; line-height: 1.45; }
+  #traceRow { pointer-events: auto; display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  #traceRow .lab { font-size: 11px; color: #6e8096; }
+  #tracePick { min-width: 168px; max-width: 240px; background: #14202e; color: #e8eef6;
+               border: 1px solid #2a3a4f; border-radius: 6px; padding: 5px 8px; font: 12px Menlo, monospace; }
+  #clock { position: fixed; right: 20px; top: 16px; text-align: right; user-select: none; }
+  #clock .t { font-size: 28px; font-weight: 700; color: #e8eef6; font-variant-numeric: tabular-nums; }
+  #clock .sub { font-size: 11px; color: #6e8096; margin-top: 2px; }
+  #panel { position: fixed; left: 16px; bottom: 16px; right: 16px; background: rgba(8,12,19,.88);
+           border: 1px solid #1d2735; border-radius: 10px; padding: 10px 16px;
+           backdrop-filter: blur(6px); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; z-index: 5; }
+  #play { width: 34px; height: 34px; border-radius: 8px; border: 1px solid #2a3a4f;
+          background: #14202e; color: #e8eef6; font-size: 14px; cursor: pointer; }
+  #time { flex: 1; min-width: 200px; accent-color: #e8814a; }
+  #panel .lab { font-size: 11px; color: #6e8096; white-space: nowrap; }
+  #panel select { background: #14202e; color: #e8eef6; border: 1px solid #2a3a4f; border-radius: 6px; padding: 4px 8px; }
+  #dashboard { position: fixed; right: 16px; top: 72px; width: 352px; display: none;
+               background: rgba(8,12,19,.9); border: 1px solid #1d2735; border-radius: 12px;
+               padding: 12px 14px 10px; backdrop-filter: blur(8px); z-index: 6;
+               user-select: none; pointer-events: none; }
+  #dashboard.visible { display: block; }
+  #dashboard .dash-hdr { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+  #dashboard .dash-hdr span:first-child { font-size: 12px; font-weight: 600; color: #e8eef6; letter-spacing: .03em; }
+  #dashboard .dash-source { font-size: 10px; color: #6e8096; }
+  #dashboard .dash-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #dashboard .metric-card { background: rgba(12,18,28,.82); border: 1px solid #1a2838; border-radius: 10px;
+                            padding: 8px 8px 7px; text-align: center; min-height: 88px; }
+  #dashboard .metric-card.wide { grid-column: span 3; display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; padding: 8px; }
+  #dashboard .metric-card.wide .stat { text-align: center; }
+  #dashboard .dial { width: 54px; height: 30px; display: block; margin: 0 auto 4px; }
+  #dashboard .dial-bg { fill: none; stroke: #1a2838; stroke-width: 4; stroke-linecap: round; }
+  #dashboard .dial-fill { fill: none; stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray .25s ease; }
+  #dashboard .val { font-size: 17px; font-weight: 700; color: #e8eef6; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  #dashboard .val.sub { font-size: 13px; font-weight: 600; color: #b8c5d6; }
+  #dashboard .lbl { font-size: 9.5px; color: #6e8096; margin-top: 3px; letter-spacing: .02em; }
+  #dashboard .p90 { font-size: 9px; color: #556575; margin-top: 2px; }
+  #legend { position: fixed; left: 16px; bottom: 92px; background: rgba(8,12,19,.88);
+            border: 1px solid #1d2735; border-radius: 10px; padding: 10px 14px; min-width: 196px; max-width: 220px;
+            z-index: 5; pointer-events: auto; user-select: none; }
+  #legend .title { font-size: 11px; font-weight: 600; color: #e8eef6; margin-bottom: 8px; letter-spacing: .03em; }
+  #legend .items { display: flex; flex-direction: column; gap: 5px; }
+  #legend .item { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 11px; color: #b8c5d6; }
+  #legend .item.off { opacity: 0.35; }
+  #legend .item input { accent-color: #e8814a; cursor: pointer; margin: 0; }
+  #legend .swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; box-shadow: 0 0 6px rgba(0,0,0,.35); }
+  #dims { position: fixed; left: 16px; top: 138px; background: rgba(8,12,19,.78);
+          border: 1px solid #1d2735; border-radius: 10px; padding: 8px 12px; font-size: 11px; line-height: 1.55; z-index: 4; }
+  #hubs { position: fixed; right: 16px; top: 500px; background: rgba(8,12,19,.78);
+          border: 1px solid #1d2735; border-radius: 10px; padding: 8px 12px; font-size: 11px; line-height: 1.7; display: none; z-index: 4; }
+  #hubs .row { display: flex; align-items: center; gap: 8px; }
+  #hubs .dot { width: 8px; height: 8px; border-radius: 50%; }
+  #hubs .hub-icon { width: 16px; height: 16px; display: inline-flex; flex-shrink: 0; }
+  #hubs .hub-icon svg { width: 100%; height: 100%; display: block; }
+  .resource-label {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    pointer-events: none; user-select: none; transform: translate(-50%, -100%);
+  }
+  .resource-label .icon {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: rgba(8,12,19,.9); display: grid; place-items: center;
+    box-shadow: 0 4px 14px rgba(0,0,0,.45);
+  }
+  .resource-label .icon svg { width: 18px; height: 18px; display: block; }
+  .resource-label .name {
+    font-size: 10px; font-weight: 600; color: #e8eef6; letter-spacing: .02em;
+    background: rgba(8,12,19,.84); border-radius: 5px; padding: 2px 7px;
+    white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.35);
+  }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5,7,12,.92); z-index: 20; }
+  #load.hidden { display: none; }
+  #feastHud { position: fixed; top: 72px; left: 50%; transform: translateX(-50%); display: none;
+               background: rgba(8,12,19,.92); border: 1px solid #1d2735; border-radius: 10px;
+               padding: 8px 16px; font-size: 11px; z-index: 6; pointer-events: none; text-align: center;
+               backdrop-filter: blur(8px); min-width: 280px; }
+  #feastHud.visible { display: block; }
+  #feastHud .glow { font-weight: 700; font-variant-numeric: tabular-nums; transition: color .4s; }
+  #feastHud.chaos .glow { color: #ff5a3c; text-shadow: 0 0 14px rgba(255,90,60,.55); }
+  #feastHud.harmony .glow { color: #6fd4a8; text-shadow: 0 0 14px rgba(111,212,168,.45); }
+  #optimizeRow { display: none; align-items: center; gap: 8px; }
+  #optimizeRow.visible { display: flex; }
+  #optimizeLevel { width: 120px; accent-color: #b366ff; }
+  #tooltip { position: fixed; display: none; pointer-events: none; z-index: 25;
+             background: rgba(8,12,19,.94); border: 1px solid #2a3a4f; border-radius: 10px;
+             padding: 10px 12px; max-width: 300px; font-size: 11px; line-height: 1.45;
+             backdrop-filter: blur(8px); box-shadow: 0 8px 28px rgba(0,0,0,.5); }
+  #tooltip.visible { display: block; }
+  #tooltip .tip-hdr { font-weight: 600; color: #e8eef6; margin-bottom: 2px; font-size: 12px; }
+  #tooltip .tip-sub { color: #6e8096; font-size: 10px; margin-bottom: 8px; }
+  #tooltip .tip-rows { display: flex; flex-direction: column; gap: 3px; }
+  #tooltip .tip-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  #tooltip .tip-row .k { color: #6e8096; display: flex; align-items: center; }
+  #tooltip .tip-row .v { color: #e8eef6; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  #tooltip .tip-row.hi .k, #tooltip .tip-row.hi .v { color: #e8eef6; }
+  #tooltip .tip-row.hi { background: rgba(232,129,74,.12); border-radius: 4px; padding: 1px 4px; margin: 0 -4px; }
+  #tooltip .tip-sw { width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; flex-shrink: 0; }
+  #tooltip .tip-src { font-size: 9px; color: #556575; margin-left: 4px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="load">
+  <div style="text-align:center">
+    <div style="color:#e8eef6;margin-bottom:10px">Load trace layout JSON</div>
+    <input id="file" type="file" accept="application/json,.json" />
+    <div style="margin-top:10px;color:#6e8096;font-size:11px">?data=mooncake_latest.json</div>
+  </div>
+</div>
+<div id="views">
+  <button id="btnFabric" class="active">Fabric</button>
+  <button id="btnTopology">Streets</button>
+  <button id="btnStack">Stack</button>
+  <button id="btnScatter">Scatter</button>
+  <button id="btnSurface">Surface</button>
+  <button id="btnFeast">Feast</button>
+</div>
+<div id="hud">
+  <h1 id="title">Trace explorer</h1>
+  <div class="sub" id="subtitle">Fabric · Streets · Stack · Scatter · Surface · Feast</div>
+  <div id="traceRow">
+    <label class="lab" for="tracePick">Trace</label>
+    <select id="tracePick" aria-label="Select trace to explore"></select>
+  </div>
+</div>
+<div id="dims"></div>
+<div id="hubs"></div>
+<div id="clock">
+  <div class="t" id="tlabel">0:00</div>
+  <div class="sub" id="activeLabel">0 active</div>
+</div>
+<div id="dashboard"></div>
+<div id="feastHud">
+  <div>Resource Feast · <span class="glow" id="feastContention">—</span> contention</div>
+  <div style="margin-top:4px;color:#6e8096">
+    <span id="feastTput">—</span> tok/s · latency <span id="feastLat">—</span> · alloc <span id="feastAlloc">—</span>
+  </div>
+</div>
+<div id="panel">
+  <button id="play">▶</button>
+  <input id="time" type="range" min="0" max="1" step="any" value="0">
+  <span class="lab">speed</span>
+  <input id="speed" type="range" min="-2" max="2.477" step="0.01" value="-0.3" style="width:100px">
+  <span class="lab" id="speedlab">1×</span>
+  <span id="optimizeRow">
+    <span class="lab">allocation</span>
+    <input id="optimizeLevel" type="range" min="0" max="1" step="0.01" value="0.15" title="Chaos → optimized harmony">
+    <span class="lab" id="optimizelab">chaos</span>
+  </span>
+</div>
+<div id="legend">
+  <div class="title">Color</div>
+  <div class="items" id="legendItems"></div>
+</div>
+<div id="tooltip"></div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070c);
+scene.fog = new THREE.FogExp2(0x05070c, 0.028);
+
+const camera = new THREE.PerspectiveCamera(52, 2, 0.01, 300);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+const hoverProject = new THREE.Vector3();
+let pointerClient = { x: 0, y: 0 };
+let hoverPickPending = false;
+let lastHoverKey = '';
+let lastHoverCtx = null;
+
+let data = null;
+let playing = false;
+let tNorm = 0;
+let lastFrame = performance.now();
+let activeView = 'fabric';
+const UX_METRIC_LAYERS = [
+  { id: 'latency', label: 'Latency', color: 0xff5a3c },
+  { id: 'ttft_ms', label: 'TTFT', color: 0x6fa8e8 },
+  { id: 'itl_ms', label: 'ITL', color: 0xe07a5f },
+  { id: 'input_length', label: 'Input length', color: 0x9fd4a8 },
+  { id: 'output_length', label: 'Output length', color: 0xe8814a },
+  { id: 'total_tokens', label: 'Total tokens', color: 0xb366ff },
+  { id: 'prefix_blocks', label: 'KV prefix blocks', color: 0xc9a227 },
+];
+const VIEW_METRIC_DEFS = {
+  fabric: [
+    { id: 'latency', label: 'Estimated latency', color: 0xff5a3c },
+    { id: 'input_length', label: 'Input length', color: 0x9fd4a8 },
+    { id: 'output_length', label: 'Output length', color: 0xe8814a },
+    { id: 'prefix_blocks', label: 'KV prefix blocks', color: 0xc9a227 },
+  ],
+  topology: [
+    { id: 'latency', label: 'Total latency', color: 0xff5a3c },
+    { id: 'gpu', label: 'GPU pressure', color: 0x76b900 },
+    { id: 'network', label: 'Network pressure', color: 0x6fa8e8 },
+    { id: 'storage', label: 'Storage / KV pressure', color: 0xc9a227 },
+    { id: 'cpu', label: 'CPU scheduler pressure', color: 0x9fb2c8 },
+    { id: 'input_length', label: 'Input length', color: 0x9fd4a8 },
+  ],
+  stack: [
+    { id: 'latency', label: 'Latency motion', color: 0xff5a3c },
+    { id: 'input_length', label: 'Input length motion', color: 0x9fd4a8 },
+    { id: 'total_tokens', label: 'Token volume motion', color: 0xb366ff },
+    { id: 'output_length', label: 'Output length motion', color: 0xe8814a },
+  ],
+  scatter: UX_METRIC_LAYERS,
+  surface: UX_METRIC_LAYERS,
+  feast: UX_METRIC_LAYERS,
+};
+const ALL_METRIC_IDS = [...new Set(Object.values(VIEW_METRIC_DEFS).flat().map(m => m.id))];
+const METRIC_STORAGE_KEY = 'trace-explorer.metrics';
+let metricEnabled = Object.fromEntries(ALL_METRIC_IDS.map(id => [id, true]));
+
+function layersForView(view) {
+  return VIEW_METRIC_DEFS[view] || UX_METRIC_LAYERS;
+}
+
+function currentMetricLayers() {
+  return layersForView(activeView);
+}
+
+function metricDefById(id) {
+  for (const layers of Object.values(VIEW_METRIC_DEFS)) {
+    const match = layers.find(l => l.id === id);
+    if (match) return match;
+  }
+  return null;
+}
+const EDGE_NEUTRAL = [0.34, 0.42, 0.52];
+let nPrefixLanes = 1;
+const dummy = new THREE.Object3D();
+const color = new THREE.Color();
+const tmpVec = new THREE.Vector3();
+
+const fabricGroup = new THREE.Group();
+const topologyGroup = new THREE.Group();
+const stackGroup = new THREE.Group();
+const scatterGroup = new THREE.Group();
+const surfaceGroup = new THREE.Group();
+const feastGroup = new THREE.Group();
+scene.add(fabricGroup);
+scene.add(topologyGroup);
+scene.add(stackGroup);
+scene.add(scatterGroup);
+scene.add(surfaceGroup);
+scene.add(feastGroup);
+
+let fabricMetricMeshes = [];
+let fabricEdgeGeom = null;
+let fabricEdgeLines = null;
+
+let topoMetricMeshes = [];
+let topoEdgeGeom = null;
+let topoEdgeLines = null;
+let topoTargetPos = null;
+let topoSmoothPos = null;
+let topoTargetStreets = null;
+let topoSmoothStreets = null;
+const hubMeshes = [];
+const streetLines = [];
+const STREET_COLORS = [0x6fa8e8, 0xc9a227, 0x9fb2c8, 0x76b900, 0x4a5a6e];
+
+const SUB_COLORS = { network: 0x6fa8e8, storage: 0xc9a227, cpu: 0x9fb2c8, gpu: 0x76b900 };
+const PIPE_ORDER = ['network', 'storage', 'cpu', 'gpu'];
+const STACK_ORDER = ['network', 'storage', 'kv_cache', 'gpu', 'hbm'];
+const STACK_COLORS = { network: 0x6fa8e8, storage: 0xc9a227, kv_cache: 0xe07a5f, gpu: 0x76b900, hbm: 0xb366ff };
+const STACK_LABELS = { network: 'Network', storage: 'Storage', kv_cache: 'KV Cache', gpu: 'GPU', hbm: 'HBM' };
+const RESOURCE_LABELS = { ...STACK_LABELS, cpu: 'CPU' };
+const RESOURCE_ICONS = {
+  network: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="2"/><circle cx="5" cy="7" r="1.5"/><circle cx="19" cy="7" r="1.5"/><circle cx="5" cy="17" r="1.5"/><circle cx="19" cy="17" r="1.5"/><path d="M10 11l-3-3M14 11l3-3M10 13l-3 3M14 13l3 3"/></svg>',
+  storage: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>',
+  kv_cache: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="5" rx="1"/><rect x="4" y="11" width="16" height="5" rx="1"/><rect x="4" y="18" width="16" height="2" rx="1"/></svg>',
+  gpu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M7 10H4M7 14H4M17 10h3M17 14h3M10 7V4M14 7V4M10 17v3M14 17v3"/></svg>',
+  hbm: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="8" width="18" height="10" rx="1"/><path d="M7 8V6M11 8V6M15 8V6M19 8V6M7 18v2M11 18v2M15 18v2M19 18v2"/></svg>',
+  cpu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="8" y="8" width="8" height="8" rx="1"/><rect x="10" y="10" width="4" height="4"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2"/></svg>',
+};
+
+function resourceColorHex(id) {
+  const hex = STACK_COLORS[id] || SUB_COLORS[id] || 0xffffff;
+  return `#${hex.toString(16).padStart(6, '0')}`;
+}
+
+function makeResourceLabel(resourceId) {
+  const label = RESOURCE_LABELS[resourceId] || resourceId;
+  const color = resourceColorHex(resourceId);
+  const icon = RESOURCE_ICONS[resourceId] || RESOURCE_ICONS.gpu;
+  const el = document.createElement('div');
+  el.className = 'resource-label';
+  el.innerHTML = `
+    <div class="icon" style="border:1px solid ${color}66;color:${color}">${icon}</div>
+    <div class="name" style="border:1px solid ${color}44">${label}</div>`;
+  const obj = new CSS2DObject(el);
+  obj.userData.resourceId = resourceId;
+  return obj;
+}
+
+function attachResourceLabel(parent, resourceId, yOffset = 0.22) {
+  const label = makeResourceLabel(resourceId);
+  label.position.set(0, yOffset, 0);
+  parent.add(label);
+  return label;
+}
+
+function hubsPanelRow(resourceId, text) {
+  const color = resourceColorHex(resourceId);
+  const icon = RESOURCE_ICONS[resourceId] || '';
+  return `<div class="row"><span class="hub-icon" style="color:${color}">${icon}</span><span>${text || RESOURCE_LABELS[resourceId] || resourceId}</span></div>`;
+}
+
+let stackLayerMeshes = [];
+let stackMetricMeshes = [];
+let stackPlatformMeshes = [];
+let stackBusLines = null;
+let stackFlowGeom = null;
+let stackFlowLines = null;
+let stackPosFlat = null;
+let stackLastActiveCount = 0;
+let lastStackUpdate = 0;
+const STACK_GPU_LAYER_IDX = 3;
+const STACK_HEAVY_N = 1500;
+const STACK_MIN_INTERVAL_MS = 32;
+const stackLayerPosCache = Array.from({ length: 5 }, () => new THREE.Vector3());
+
+const SURFACE_TIME_BINS = 48;
+let scatterMetricMeshes = [];
+let scatterMetricCache = null;
+let surfaceMesh = null;
+let surfaceGeom = null;
+let surfaceHeights = null;
+let surfaceCounts = null;
+let surfaceLaneBins = 16;
+let surfaceHeightMode = 'multi';
+let surfaceDominant = null;
+
+const FEAST_HUB_ORDER = ['gpu', 'network', 'storage', 'kv_cache', 'hbm'];
+let feastMetricMeshes = [];
+let feastHubMeshes = [];
+let feastTubeGeom = null;
+let feastTubeLines = null;
+let feastSpringGeom = null;
+let feastSpringLines = null;
+let feastBodies = [];
+let feastSprings = [];
+let feastHubPos = [];
+let feastOptimize = 0.15;
+let feastCameraShake = 0;
+let feastBaseCamera = null;
+let lastFeastStep = performance.now();
+
+const DASH_NUMERIC_KEYS = [
+  'ttft_live_ms', 'ttft_p50_ms', 'ttft_p90_ms', 'itl_p50_ms', 'itl_p90_ms',
+  'latency_p50_ms', 'latency_p90_ms', 'latency_max_ms', 'prefill_tput', 'decode_tput',
+  'input_tokens_avg', 'output_tokens_avg', 'stress_index', 'active', 'pending', 'completed',
+  'in_prefill', 'in_decode', 'breath',
+];
+const DASH_DIALS = [
+  { key: 'ttft_p50_ms', p90: 'ttft_p90_ms', label: 'TTFT p50', color: '#6fa8e8', scale: 'ttft_ms', fmt: 'ms' },
+  { key: 'itl_p50_ms', p90: 'itl_p90_ms', label: 'ITL p50', color: '#e07a5f', scale: 'itl_ms', fmt: 'itl' },
+  { key: 'latency_p50_ms', p90: 'latency_p90_ms', label: 'E2E p50', color: '#ffb46e', scale: 'latency_ms', fmt: 'ms' },
+];
+let dashDisplay = {};
+let dashInitialized = false;
+
+const TRACE_CATALOG = [
+  { id: 'mooncake-toolagent', label: 'Mooncake Tool & Agent', file: 'mooncake_preview.json' },
+  { id: 'mooncake-conversation', label: 'Mooncake Conversation', file: 'conversation_preview.json' },
+  { id: 'mooncake-synthetic', label: 'Mooncake Synthetic', file: 'synthetic_preview.json' },
+  { id: 'ragpulse', label: 'RAGPulse', file: 'ragpulse_preview.json' },
+  { id: 'azure-conversation', label: 'Azure LLM Conversation', file: 'azure_conversation_preview.json' },
+  { id: 'burstgpt', label: 'BurstGPT', file: 'burstgpt_preview.json' },
+];
+const TRACE_STORAGE_KEY = 'trace-explorer.trace';
+const DEFAULT_TRACE_ID = 'mooncake-toolagent';
+let currentTraceId = null;
+let traceLoading = false;
+
+function clearGroup(group) {
+  while (group.children.length) {
+    const child = group.children[0];
+    group.remove(child);
+    child.geometry?.dispose();
+    if (child.material) {
+      if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+      else child.material.dispose();
+    }
+  }
+}
+
+function ratioColor(r, out) {
+  const rr = Math.max(0.2, Math.min(2.5, 1 + Math.log10(Math.max(1e-6, r))));
+  const stops = [
+    [0.30, [1.00, 0.22, 0.13]], [0.52, [1.00, 0.45, 0.20]],
+    [0.74, [1.00, 0.72, 0.45]], [0.92, [0.62, 0.66, 0.72]], [1.00, [0.45, 0.66, 0.90]],
+  ];
+  if (rr <= stops[0][0]) { const c = stops[0][1]; out[0]=c[0]; out[1]=c[1]; out[2]=c[2]; return; }
+  for (let i = 1; i < stops.length; i++) {
+    if (rr <= stops[i][0]) {
+      const [v0,c0]=stops[i-1], [v1,c1]=stops[i];
+      const t = (rr-v0)/(v1-v0);
+      out[0]=c0[0]+(c1[0]-c0[0])*t; out[1]=c0[1]+(c1[1]-c0[1])*t; out[2]=c0[2]+(c1[2]-c0[2])*t;
+      return;
+    }
+  }
+  const c = stops.at(-1)[1]; out[0]=c[0]; out[1]=c[1]; out[2]=c[2];
+}
+
+function metricValue(req, mode) {
+  if (mode === 'input_length') return req.input_length;
+  if (mode === 'output_length') return req.output_length;
+  if (mode === 'prefix_blocks') return req.prefix_blocks;
+  if (mode === 'total_tokens') return req.total_tokens;
+  if (mode === 'ttft_ms') return req.ttft_ms || 0;
+  if (mode === 'itl_ms') return req.itl_ms || 0;
+  if (mode === 'gpu') return req.pipeline?.gpu ?? 0.25;
+  if (mode === 'network') return req.pipeline?.network ?? 0.25;
+  if (mode === 'storage') return req.pipeline?.storage ?? 0.25;
+  if (mode === 'cpu') return req.pipeline?.cpu ?? 0.25;
+  return req.latency_ms;
+}
+
+function metricBaseline(mode) {
+  const b = data?.meta?.baselines || {};
+  if (mode === 'ttft_ms') return b.ttft_ms || data.meta.baseline_latency_ms;
+  if (mode === 'itl_ms') return b.itl_ms || 1;
+  if (mode === 'input_length') return data.meta.max_isl || 1;
+  if (mode === 'output_length') return Math.max(...data.requests.map(r => r.output_length), 1);
+  if (mode === 'total_tokens') return data.meta.max_tokens || 1;
+  if (mode === 'prefix_blocks') return Math.max(...data.requests.map(r => r.prefix_blocks), 1);
+  return data.meta.baseline_latency_ms;
+}
+
+function requestHeightMetric(req, mode) {
+  const baseline = metricBaseline(mode);
+  const v = metricValue(req, mode);
+  if (['gpu', 'network', 'storage', 'cpu'].includes(mode)) return Math.max(0.2, v * 2.2);
+  return Math.min(2.8, v / Math.max(baseline, 1e-6));
+}
+
+function metricRatio(req, mode, baseline) {
+  const v = metricValue(req, mode);
+  if (['gpu','network','storage','cpu'].includes(mode)) return Math.max(0.25, v * 4);
+  return Math.max(0.2, v / Math.max(baseline, 1e-6));
+}
+
+function colorInputForMode(req, mode, baseline) {
+  const v = metricValue(req, mode);
+  if (mode === 'latency' || mode === 'ttft_ms' || mode === 'itl_ms') return baseline / Math.max(v, 1e-6);
+  const ratio = metricRatio(req, mode, baseline);
+  if (['gpu','network','storage','cpu'].includes(mode)) return ratio;
+  return 2.1 - Math.min(1.8, ratio);
+}
+
+function loadMetricEnabled() {
+  try {
+    const raw = localStorage.getItem(METRIC_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    for (const id of ALL_METRIC_IDS) {
+      if (typeof parsed[id] === 'boolean') metricEnabled[id] = parsed[id];
+    }
+  } catch (_) { /* ignore */ }
+}
+
+function saveMetricEnabled() {
+  try { localStorage.setItem(METRIC_STORAGE_KEY, JSON.stringify(metricEnabled)); } catch (_) { /* ignore */ }
+}
+
+function metricLayerOffset(mi, span = 1, layerCount = currentMetricLayers().length) {
+  const angle = (mi / layerCount) * Math.PI * 2 - Math.PI / 2;
+  const r = 0.038 * span;
+  return [Math.cos(angle) * r, Math.sin(angle) * r * 0.32, Math.sin(angle) * r * 0.68];
+}
+
+function metricNorm(req, mode) {
+  const ratio = metricRatio(req, mode, metricBaseline(mode));
+  return Math.min(1, Math.max(0.1, ratio / 2.2));
+}
+
+function metricColorRgb(mode, out) {
+  const hex = metricDefById(mode)?.color ?? 0xffffff;
+  color.setHex(hex);
+  out[0] = color.r; out[1] = color.g; out[2] = color.b;
+}
+
+function createMetricInstancedLayers(group, n, layers, geoRadius = 0.008, geoSegments = [7, 7]) {
+  const meshes = [];
+  for (const layer of layers) {
+    const geo = new THREE.SphereGeometry(geoRadius, geoSegments[0], geoSegments[1]);
+    const mat = new THREE.MeshStandardMaterial({
+      color: layer.color,
+      emissive: layer.color,
+      emissiveIntensity: 0.58,
+      metalness: 0.18,
+      roughness: 0.4,
+      transparent: true,
+      opacity: 0.94,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, n);
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.userData.metricId = layer.id;
+    mesh.visible = metricEnabled[layer.id];
+    group.add(mesh);
+    meshes.push(mesh);
+  }
+  meshes._layers = layers;
+  return meshes;
+}
+
+function ensureStackPosBuffer(n) {
+  const need = n * STACK_ORDER.length * 3;
+  if (!stackPosFlat || stackPosFlat.length < need) stackPosFlat = new Float32Array(need);
+}
+
+function writeInstanceMatrix(array, idx, x, y, z, s) {
+  const o = idx * 16;
+  array[o] = s; array[o + 1] = 0; array[o + 2] = 0; array[o + 3] = 0;
+  array[o + 4] = 0; array[o + 5] = s; array[o + 6] = 0; array[o + 7] = 0;
+  array[o + 8] = 0; array[o + 9] = 0; array[o + 10] = s; array[o + 11] = 0;
+  array[o + 12] = x; array[o + 13] = y; array[o + 14] = z; array[o + 15] = 1;
+}
+
+function syncMetricMeshVisibility(meshes) {
+  const layers = meshes._layers;
+  if (!layers) return;
+  for (let mi = 0; mi < layers.length; mi++) {
+    meshes[mi].visible = metricEnabled[layers[mi].id];
+  }
+}
+
+function paintMetricInstances(meshes, opts) {
+  const {
+    getPos,
+    posFlat,
+    posStride = STACK_ORDER.length * 3,
+    posLayerIdx = 0,
+    tMs,
+    minSize,
+    maxSize,
+    useReqSize = true,
+    span = 1,
+    opacityScale = 1,
+    animatePulse = true,
+  } = opts;
+  const layers = meshes._layers || currentMetricLayers();
+  const pulse = animatePulse ? 0.5 + 0.5 * Math.sin(performance.now() * 0.004) : 1;
+  const n = data.requests.length;
+  const posLayerBase = posLayerIdx * 3;
+
+  for (let mi = 0; mi < layers.length; mi++) {
+    const mesh = meshes[mi];
+    const layer = layers[mi];
+    const enabled = metricEnabled[layer.id];
+    mesh.visible = enabled;
+    const [ox, oy, oz] = metricLayerOffset(mi, span, layers.length);
+    const mats = mesh.instanceMatrix.array;
+
+    for (let i = 0; i < n; i++) {
+      const req = data.requests[i];
+      const life = requestLife(req, tMs);
+      const norm = metricNorm(req, layer.id);
+      let size = useReqSize
+        ? minSize + req.size * (maxSize - minSize)
+        : minSize + norm * (maxSize - minSize);
+      let sizeMult = 0.38 + 0.62 * norm;
+      let alpha = opacityScale;
+
+      if (life.phase === 'pending') { sizeMult *= 0.22; alpha *= 0.14; }
+      else if (life.phase === 'done') { sizeMult *= 0.68; alpha *= 0.42; }
+      else { sizeMult *= 1.08 + 0.14 * pulse; }
+
+      let bx, by, bz;
+      if (posFlat) {
+        const bi = i * posStride + posLayerBase;
+        bx = posFlat[bi]; by = posFlat[bi + 1]; bz = posFlat[bi + 2];
+      } else {
+        [bx, by, bz] = getPos(i);
+      }
+      writeInstanceMatrix(mats, i, bx + ox, by + oy, bz + oz, enabled ? size * sizeMult * alpha : 0.0001);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function buildMetricLegend() {
+  const root = document.getElementById('legendItems');
+  root.innerHTML = currentMetricLayers().map(layer => {
+    const hex = `#${layer.color.toString(16).padStart(6, '0')}`;
+    const on = metricEnabled[layer.id];
+    return `<label class="item${on ? '' : ' off'}" data-metric="${layer.id}">
+      <input type="checkbox" ${on ? 'checked' : ''} aria-label="${layer.label}">
+      <span class="swatch" style="background:${hex}"></span>
+      <span>${layer.label}</span>
+    </label>`;
+  }).join('');
+
+  root.querySelectorAll('.item').forEach(el => {
+    el.addEventListener('click', e => {
+      if (e.target.tagName === 'INPUT') return;
+      const cb = el.querySelector('input');
+      cb.checked = !cb.checked;
+      cb.dispatchEvent(new Event('change'));
+    });
+    el.querySelector('input').addEventListener('change', e => {
+      const id = el.dataset.metric;
+      metricEnabled[id] = e.target.checked;
+      el.classList.toggle('off', !e.target.checked);
+      saveMetricEnabled();
+      syncAllMetricVisibility();
+      if (surfaceGeom) buildSurfaceHeightsMulti();
+      updateFrame();
+    });
+  });
+}
+
+function syncAllMetricVisibility() {
+  for (const meshes of [fabricMetricMeshes, topoMetricMeshes, scatterMetricMeshes, feastMetricMeshes, stackMetricMeshes]) {
+    if (meshes.length) syncMetricMeshVisibility(meshes);
+  }
+}
+
+function pointerToNdc(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+}
+
+function getHoverMeshes() {
+  if (!data) return [];
+  const out = [];
+  const vis = m => m.visible;
+  if (activeView === 'fabric') out.push(...fabricMetricMeshes.filter(vis));
+  else if (activeView === 'topology') {
+    out.push(...topoMetricMeshes.filter(vis));
+    out.push(...hubMeshes);
+  } else if (activeView === 'stack') {
+    out.push(...stackMetricMeshes.filter(vis));
+    out.push(...stackLayerMeshes);
+  } else if (activeView === 'scatter') out.push(...scatterMetricMeshes.filter(vis));
+  else if (activeView === 'feast') {
+    out.push(...feastMetricMeshes.filter(vis));
+    out.push(...feastHubMeshes);
+  } else if (activeView === 'surface' && surfaceMesh) out.push(surfaceMesh);
+  return out;
+}
+
+function resolveHover(hit) {
+  const obj = hit.object;
+  if (obj.userData?.hubId) return { kind: 'feast_hub', hubId: obj.userData.hubId };
+  if (obj.userData?.subId) return { kind: 'topology_hub', subId: obj.userData.subId };
+  if (obj === surfaceMesh) {
+    const cell = surfaceCellAtPoint(hit.point);
+    return cell ? { kind: 'surface_cell', ...cell } : null;
+  }
+  if (hit.instanceId == null || hit.instanceId < 0) return null;
+  const req = data.requests[hit.instanceId];
+  if (!req) return null;
+  const layerIdx = stackLayerMeshes.indexOf(obj);
+  return {
+    kind: 'request',
+    req,
+    reqIdx: hit.instanceId,
+    metricId: obj.userData?.metricId || null,
+    stackLayerId: layerIdx >= 0 ? STACK_ORDER[layerIdx] : null,
+  };
+}
+
+function surfaceCellAtPoint(point) {
+  if (!surfaceHeights || !surfaceDominant) return null;
+  const tb = SURFACE_TIME_BINS;
+  const lb = surfaceLaneBins;
+  const ti = Math.min(tb - 1, Math.max(0, Math.floor(((point.x + 1.2) / 2.4) * tb)));
+  const li = Math.min(lb - 1, Math.max(0, Math.floor(((point.z + 1.2) / 2.4) * lb)));
+  const idx = li * tb + ti;
+  const surfaceLayers = layersForView('surface');
+  const dom = surfaceLayers[surfaceDominant[idx]] || surfaceLayers[0];
+  const dur = data.meta.duration_ms;
+  const t0 = (ti / tb) * dur;
+  const t1 = ((ti + 1) / tb) * dur;
+  return {
+    ti, li, idx,
+    height: surfaceHeights[idx],
+    count: surfaceCounts[idx],
+    metricId: dom?.id,
+    metricLabel: dom?.label,
+    metricColor: dom?.color,
+    timeLabel: `${formatTime(t0)} – ${formatTime(t1)}`,
+    laneLabel: `Lane ${li + 1}`,
+  };
+}
+
+function metricSourceTag(req, field) {
+  if (field === 'latency' && req.latency_source === 'measured') return 'measured';
+  if ((field === 'ttft_ms' || field === 'itl_ms') && req.metrics_source === 'measured') return 'measured';
+  if (req.metrics_source === 'measured') return 'measured';
+  return req.latency_source === 'measured' ? 'measured' : 'estimated';
+}
+
+function formatPipelinePct(req, key) {
+  const v = req.pipeline?.[key];
+  return v != null ? `${(v * 100).toFixed(1)}%` : '—';
+}
+
+function tipRow(label, value, color = null, highlight = false, source = '') {
+  const sw = color != null
+    ? `<span class="tip-sw" style="background:#${color.toString(16).padStart(6, '0')}"></span>`
+    : '';
+  const src = source ? `<span class="tip-src">${source}</span>` : '';
+  return `<div class="tip-row${highlight ? ' hi' : ''}"><span class="k">${sw}${label}${src}</span><span class="v">${value}</span></div>`;
+}
+
+function requestPhaseLabel(req, tMs) {
+  const life = requestLife(req, tMs);
+  if (life.phase === 'pending') return 'pending';
+  if (life.phase === 'done') return 'completed';
+  return `active · ${Math.round(life.progress * 100)}%`;
+}
+
+function buildRequestTooltip(ctx, tMs) {
+  const { req, reqIdx, metricId, stackLayerId } = ctx;
+  const layers = currentMetricLayers();
+  const rows = [];
+
+  for (const layer of layers) {
+    if (!metricEnabled[layer.id]) continue;
+    let value = '—';
+    let source = '';
+    if (layer.id === 'latency') {
+      value = formatMs(req.latency_ms);
+      source = metricSourceTag(req, 'latency');
+    } else if (layer.id === 'ttft_ms') {
+      value = formatMs(req.ttft_ms);
+      source = metricSourceTag(req, 'ttft_ms');
+    } else if (layer.id === 'itl_ms') {
+      value = formatItl(req.itl_ms);
+      source = metricSourceTag(req, 'itl_ms');
+    } else if (layer.id === 'input_length') {
+      value = `${formatCount(req.input_length)} tok`;
+    } else if (layer.id === 'output_length') {
+      value = `${formatCount(req.output_length)} tok`;
+    } else if (layer.id === 'total_tokens') {
+      value = `${formatCount(req.total_tokens)} tok`;
+    } else if (layer.id === 'prefix_blocks') {
+      value = formatCount(req.prefix_blocks);
+    } else if (layer.id === 'gpu') {
+      value = formatPipelinePct(req, 'gpu');
+    } else if (layer.id === 'network') {
+      value = formatPipelinePct(req, 'network');
+    } else if (layer.id === 'storage') {
+      value = formatPipelinePct(req, 'storage');
+    } else if (layer.id === 'cpu') {
+      value = formatPipelinePct(req, 'cpu');
+    }
+    rows.push(tipRow(layer.label, value, layer.color, layer.id === metricId, source));
+  }
+
+  const hdr = stackLayerId
+    ? `Request #${req.id ?? reqIdx} · ${STACK_LABELS[stackLayerId]}`
+    : `Request #${req.id ?? reqIdx}`;
+  const bead = metricId ? metricDefById(metricId)?.label : null;
+  const sub = [
+    requestPhaseLabel(req, tMs),
+    `${formatTime(req.start_ms)} → ${formatTime(req.end_ms)}`,
+    bead ? `bead: ${bead}` : null,
+    req.prefix_lane != null ? `prefix lane ${req.prefix_lane}` : null,
+    req.session_lane != null ? `session lane ${req.session_lane}` : null,
+    req.session_id ? `session ${req.session_id}` : null,
+  ].filter(Boolean).join(' · ');
+
+  const extra = [];
+  if (!layers.some(l => l.id === 'input_length') && metricEnabled.input_length) {
+    extra.push(tipRow('Input length', `${formatCount(req.input_length)} tok`, 0x9fd4a8));
+  }
+  if (req.prefill_tput > 0) extra.push(tipRow('Prefill throughput', formatTput(req.prefill_tput)));
+  if (req.decode_tput > 0) extra.push(tipRow('Decode throughput', formatTput(req.decode_tput)));
+
+  return { hdr, sub, rows: [...rows, ...extra] };
+}
+
+function buildHubTooltip(ctx, tMs) {
+  if (ctx.kind === 'topology_hub') {
+    const labels = { network: 'Network ingress', storage: 'Storage / KV cache', cpu: 'CPU scheduler', gpu: 'GPU compute' };
+    const hi = hubMeshes.findIndex(m => m.userData.subId === ctx.subId);
+    const frame = sampleTopologyWindow(tMs, sampleFabricWindow(tMs));
+    const stress = frame?.hub_stress?.[hi];
+    return {
+      hdr: labels[ctx.subId] || ctx.subId,
+      sub: 'Streets subsystem hub',
+      rows: [
+        tipRow('Subsystem', ctx.subId, SUB_COLORS[ctx.subId]),
+        tipRow('Stress', stress != null ? `${stress.toFixed(2)}×` : '—'),
+      ],
+    };
+  }
+  const hi = FEAST_HUB_ORDER.indexOf(ctx.hubId);
+  const frame = sampleHardwareWindow(tMs);
+  const stress = frame?.layer_stress?.[hi];
+  return {
+    hdr: `${STACK_LABELS[ctx.hubId]} hub`,
+    sub: 'Resource Feast infrastructure node',
+    rows: [
+      tipRow('Resource', STACK_LABELS[ctx.hubId], STACK_COLORS[ctx.hubId]),
+      tipRow('Layer stress', stress != null ? `${stress.toFixed(2)}×` : '—'),
+      tipRow('Allocation', feastOptimize >= 0.72 ? 'harmony' : feastOptimize >= 0.4 ? 'balancing' : 'chaos'),
+    ],
+  };
+}
+
+function buildSurfaceTooltip(ctx) {
+  const rows = [
+    tipRow('Time window', ctx.timeLabel),
+    tipRow('Prefix lane', ctx.laneLabel),
+    tipRow('Requests in cell', formatCount(ctx.count)),
+  ];
+  if (ctx.height > 0 && ctx.metricLabel) {
+    rows.push(tipRow(ctx.metricLabel, ctx.height.toFixed(2), ctx.metricColor, true));
+  }
+  return {
+    hdr: 'Surface cell',
+    sub: 'Aggregated peak metric for time × lane',
+    rows,
+  };
+}
+
+function renderTooltip(payload) {
+  const el = document.getElementById('tooltip');
+  if (!payload) {
+    el.classList.remove('visible');
+    el.innerHTML = '';
+    return;
+  }
+  el.innerHTML = `
+    <div class="tip-hdr">${payload.hdr}</div>
+    <div class="tip-sub">${payload.sub}</div>
+    <div class="tip-rows">${payload.rows.join('')}</div>`;
+  el.classList.add('visible');
+  positionTooltip(pointerClient.x, pointerClient.y);
+}
+
+function positionTooltip(clientX, clientY) {
+  const el = document.getElementById('tooltip');
+  const pad = 16;
+  el.style.left = '0';
+  el.style.top = '0';
+  el.classList.add('visible');
+  const rect = el.getBoundingClientRect();
+  let left = clientX + pad;
+  let top = clientY + pad;
+  if (left + rect.width > window.innerWidth - 10) left = clientX - rect.width - pad;
+  if (top + rect.height > window.innerHeight - 10) top = clientY - rect.height - pad;
+  left = Math.max(8, left);
+  top = Math.max(8, top);
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+}
+
+function pickHover() {
+  hoverPickPending = false;
+  if (!data) { renderTooltip(null); canvas.style.cursor = ''; return; }
+
+  const targets = getHoverMeshes();
+  if (!targets.length) { renderTooltip(null); canvas.style.cursor = ''; return; }
+
+  raycaster.setFromCamera(pointerNdc, camera);
+  const hits = raycaster.intersectObjects(targets, false);
+  let ctx = hits.length ? resolveHover(hits[0]) : null;
+  if (!ctx) ctx = pickNearestRequestScreen();
+  if (!ctx) {
+    lastHoverKey = '';
+    lastHoverCtx = null;
+    renderTooltip(null);
+    canvas.style.cursor = '';
+    return;
+  }
+
+  const tMs = tNorm * data.meta.duration_ms;
+  let key = '';
+  let payload = null;
+  if (ctx.kind === 'request') {
+    key = `r:${ctx.reqIdx}:${ctx.metricId || ''}:${ctx.stackLayerId || ''}`;
+    payload = buildRequestTooltip(ctx, tMs);
+  } else if (ctx.kind === 'surface_cell') {
+    key = `s:${ctx.idx}`;
+    payload = buildSurfaceTooltip(ctx);
+  } else {
+    key = `h:${ctx.kind}:${ctx.hubId || ctx.subId}`;
+    payload = buildHubTooltip(ctx, tMs);
+  }
+
+  lastHoverCtx = ctx;
+  if (key !== lastHoverKey || ctx.kind === 'request') {
+    lastHoverKey = key;
+    renderTooltip(payload);
+  } else {
+    positionTooltip(pointerClient.x, pointerClient.y);
+  }
+  canvas.style.cursor = 'pointer';
+}
+
+function requestWorldPos(reqIdx) {
+  const tMs = tNorm * data.meta.duration_ms;
+  if (activeView === 'fabric') {
+    const f = sampleFabricWindow(tMs);
+    if (!f?.positions_flat) return null;
+    const pf = f.positions_flat;
+    return [pf[reqIdx * 3], pf[reqIdx * 3 + 1], pf[reqIdx * 3 + 2]];
+  }
+  if (activeView === 'topology' && topoSmoothPos) {
+    const pf = topoSmoothPos;
+    return [pf[reqIdx * 3], pf[reqIdx * 3 + 1], pf[reqIdx * 3 + 2]];
+  }
+  if (activeView === 'scatter' && scatterMetricCache) {
+    const m = scatterMetricCache[reqIdx];
+    const req = data.requests[reqIdx];
+    let yLift = 0;
+    for (const layer of layersForView('scatter')) {
+      if (!metricEnabled[layer.id]) continue;
+      yLift += requestHeightMetric(req, layer.id) * 0.06;
+    }
+    if (!yLift) yLift = requestHeightMetric(req, 'latency') * 0.42;
+    return [m.x + m.y * 0.05 + m.jitter, yLift, m.z + m.jitter * 0.6];
+  }
+  if (activeView === 'stack' && stackLayerMeshes.length) {
+    const frame = sampleHardwareWindow(tMs) || { tMs, breath: 1 };
+    const pos = stackLayerPosition(data.requests[reqIdx], 3, reqIdx, tMs, frame);
+    return [pos.x, pos.y, pos.z];
+  }
+  if (activeView === 'feast' && feastBodies[reqIdx]) {
+    const b = feastBodies[reqIdx];
+    return [b.x, b.y, b.z];
+  }
+  return null;
+}
+
+function pickNearestRequestScreen(maxPx = 18) {
+  if (!data || activeView === 'surface') return null;
+  const rect = canvas.getBoundingClientRect();
+  const mx = pointerClient.x;
+  const my = pointerClient.y;
+  let bestIdx = -1;
+  let bestD = maxPx;
+  for (let i = 0; i < data.requests.length; i++) {
+    const p = requestWorldPos(i);
+    if (!p) continue;
+    hoverProject.set(p[0], p[1], p[2]).project(camera);
+    if (hoverProject.z > 1) continue;
+    const sx = (hoverProject.x * 0.5 + 0.5) * rect.width + rect.left;
+    const sy = (-hoverProject.y * 0.5 + 0.5) * rect.height + rect.top;
+    const d = Math.hypot(sx - mx, sy - my);
+    if (d < bestD) { bestD = d; bestIdx = i; }
+  }
+  if (bestIdx < 0) return null;
+  return {
+    kind: 'request',
+    req: data.requests[bestIdx],
+    reqIdx: bestIdx,
+    metricId: null,
+    stackLayerId: null,
+  };
+}
+
+function scheduleHoverPick() {
+  if (!hoverPickPending) {
+    hoverPickPending = true;
+    requestAnimationFrame(pickHover);
+  }
+}
+
+function hideTooltip() {
+  lastHoverKey = '';
+  lastHoverCtx = null;
+  hoverPickPending = false;
+  renderTooltip(null);
+  canvas.style.cursor = '';
+}
+
+function refreshHoverTooltip() {
+  if (!lastHoverCtx || !data) return;
+  const tMs = tNorm * data.meta.duration_ms;
+  if (lastHoverCtx.kind === 'request') {
+    renderTooltip(buildRequestTooltip(lastHoverCtx, tMs));
+    positionTooltip(pointerClient.x, pointerClient.y);
+  }
+}
+
+function lerp(a,b,t){ return a+(b-a)*t; }
+
+function sampleFabricWindow(tMs) {
+  const windows = data.windows;
+  if (!windows.length) return null;
+  if (tMs <= windows[0].t_ms) return { ...windows[0], tMs: windows[0].t_ms };
+  for (let i = 1; i < windows.length; i++) {
+    const w0 = windows[i-1], w1 = windows[i];
+    if (tMs <= w1.t_ms) {
+      const u = (tMs - w0.t_ms) / Math.max(w1.t_ms - w0.t_ms, 1e-6);
+      const n = data.requests.length;
+      const positions_flat = new Array(n * 3);
+      for (let j = 0; j < n * 3; j++) positions_flat[j] = lerp(w0.positions_flat[j], w1.positions_flat[j], u);
+      return {
+        breath: lerp(w0.breath, w1.breath, u),
+        active_requests: Math.round(lerp(w0.active_requests, w1.active_requests, u)),
+        positions_flat, tMs,
+      };
+    }
+  }
+  const last = windows.at(-1);
+  return { ...last, tMs: last.t_ms };
+}
+
+function warpStreets(x, y, z, breath) {
+  const theta = (x + 1) * Math.PI;
+  const R = 1.08 * breath;
+  const r = 0.34 * (z + 1) * 0.5;
+  const phi = y * Math.PI * 0.9;
+  const wx = (R + r * Math.cos(phi)) * Math.cos(theta) + 0.2 * y * Math.sin(theta * 2.35);
+  const wy = (R + r * Math.cos(phi)) * Math.sin(theta) - 0.16 * z * Math.cos(theta * 1.65);
+  const wz = r * Math.sin(phi) + 0.34 * z * Math.cos(y * Math.PI * 0.55);
+  return [wx, wy, wz];
+}
+
+function fallbackTopologyFrame(fabricFrame) {
+  const breath = fabricFrame.breath ?? 1;
+  const pf = fabricFrame.positions_flat;
+  const positions_flat = new Array(pf.length);
+  for (let i = 0; i < pf.length; i += 3) {
+    const [wx, wy, wz] = warpStreets(pf[i], pf[i + 1], pf[i + 2], breath);
+    positions_flat[i] = wx;
+    positions_flat[i + 1] = wy;
+    positions_flat[i + 2] = wz;
+  }
+  return { ...fabricFrame, positions_flat, street_flat: null };
+}
+
+function sampleTopologyWindow(tMs, fabricFrame = null) {
+  const windows = data.topology?.windows;
+  if (!windows?.length) return fabricFrame ? fallbackTopologyFrame(fabricFrame) : null;
+  let frame = null;
+  if (tMs <= windows[0].t_ms) frame = { ...windows[0], tMs: windows[0].t_ms };
+  else if (tMs >= windows.at(-1).t_ms) frame = { ...windows.at(-1), tMs: windows.at(-1).t_ms };
+  else {
+    for (let i = 1; i < windows.length; i++) {
+      const w0 = windows[i - 1], w1 = windows[i];
+      if (tMs <= w1.t_ms) {
+        const u = (tMs - w0.t_ms) / Math.max(w1.t_ms - w0.t_ms, 1e-6);
+        const nPos = w0.positions_flat?.length ?? 0;
+        const positions_flat = w0.positions_flat ? new Array(nPos) : null;
+        if (positions_flat) {
+          for (let j = 0; j < nPos; j++) positions_flat[j] = lerp(w0.positions_flat[j], w1.positions_flat[j], u);
+        }
+        const nStreet = w0.street_flat?.length ?? 0;
+        const street_flat = w0.street_flat ? new Array(nStreet) : null;
+        if (street_flat) {
+          for (let j = 0; j < nStreet; j++) street_flat[j] = lerp(w0.street_flat[j], w1.street_flat[j], u);
+        }
+        const hubs_flat = w0.hubs_flat.map((v, j) => lerp(v, w1.hubs_flat[j], u));
+        const hub_stress = w0.hub_stress.map((v, j) => lerp(v, w1.hub_stress[j], u));
+        frame = {
+          breath: lerp(w0.breath, w1.breath, u),
+          active_requests: Math.round(lerp(w0.active_requests, w1.active_requests, u)),
+          positions_flat, street_flat, hubs_flat, hub_stress, tMs,
+        };
+        break;
+      }
+    }
+  }
+  if (!frame?.positions_flat && fabricFrame) return fallbackTopologyFrame(fabricFrame);
+  return frame;
+}
+
+function formatTime(ms) {
+  const sec = ms / 1000;
+  return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+}
+
+function formatMs(v) {
+  if (!v || v <= 0) return '—';
+  if (v >= 10000) return `${(v / 1000).toFixed(2)} s`;
+  return `${Math.round(v).toLocaleString()} ms`;
+}
+
+function formatItl(v) {
+  if (!v || v <= 0) return '—';
+  return `${v.toFixed(v < 10 ? 2 : 1)} ms`;
+}
+
+function formatTput(v) {
+  if (!v || v <= 0) return '—';
+  return `${Math.round(v).toLocaleString()} tok/s`;
+}
+
+function formatCount(v) {
+  return Math.round(v || 0).toLocaleString();
+}
+
+function initDashboard() {
+  const root = document.getElementById('dashboard');
+  const dialSvg = (id, color) => `
+    <svg class="dial" viewBox="0 0 60 34">
+      <path class="dial-bg" d="M6,28 A24,24 0 0 1 54,28" />
+      <path class="dial-fill" id="${id}" d="M6,28 A24,24 0 0 1 54,28" stroke="${color}" stroke-dasharray="0 75.4" />
+    </svg>`;
+  const cards = DASH_DIALS.map(d => `
+    <div class="metric-card">
+      ${dialSvg(`dial-${d.key}`, d.color)}
+      <div class="val" id="val-${d.key}">—</div>
+      <div class="lbl">${d.label}</div>
+      <div class="p90" id="p90-${d.key}">p90 —</div>
+    </div>`).join('');
+  root.innerHTML = `
+    <div class="dash-hdr">
+      <span>UX Metrics</span>
+      <span id="dash-source" class="dash-source">live cohort</span>
+    </div>
+    <div class="dash-grid">${cards}</div>
+    <div class="dash-grid" style="margin-top:8px">
+      <div class="metric-card">
+        ${dialSvg('dial-ttft_live_ms', '#9fd4a8')}
+        <div class="val" id="val-ttft_live_ms">—</div>
+        <div class="lbl">TTFT live wait</div>
+      </div>
+      <div class="metric-card">
+        ${dialSvg('dial-stress_index', '#e8814a')}
+        <div class="val" id="val-stress_index">—</div>
+        <div class="lbl">Load stress</div>
+      </div>
+      <div class="metric-card">
+        ${dialSvg('dial-decode_tput', '#b366ff')}
+        <div class="val sub" id="val-decode_tput">—</div>
+        <div class="lbl">Decode tok/s</div>
+      </div>
+    </div>
+    <div class="metric-card wide" style="margin-top:8px">
+      <div class="stat"><div class="val sub" id="val-active">0</div><div class="lbl">Active</div></div>
+      <div class="stat"><div class="val sub" id="val-in_prefill">0</div><div class="lbl">Prefill</div></div>
+      <div class="stat"><div class="val sub" id="val-in_decode">0</div><div class="lbl">Decode</div></div>
+      <div class="stat"><div class="val sub" id="val-pending">0</div><div class="lbl">Pending</div></div>
+    </div>
+    <div class="dash-grid" style="margin-top:8px">
+      <div class="metric-card">
+        <div class="val sub" id="val-prefill_tput">—</div>
+        <div class="lbl">Prefill tok/s</div>
+      </div>
+      <div class="metric-card">
+        <div class="val sub" id="val-input_tokens_avg">—</div>
+        <div class="lbl">Avg input tok</div>
+      </div>
+      <div class="metric-card">
+        <div class="val sub" id="val-output_tokens_avg">—</div>
+        <div class="lbl">Avg output tok</div>
+      </div>
+    </div>`;
+  dashDisplay = Object.fromEntries(DASH_NUMERIC_KEYS.map(k => [k, 0]));
+  dashInitialized = true;
+}
+
+function setDial(key, value, scaleKey) {
+  const path = document.getElementById(`dial-${key}`);
+  if (!path) return;
+  const scale = data?.meta?.dashboard_scale?.[scaleKey] || data?.meta?.baselines?.[scaleKey] || 1;
+  const pct = Math.min(1, Math.max(0, value / Math.max(scale, 1e-6)));
+  path.style.strokeDasharray = `${(75.4 * pct).toFixed(1)} 75.4`;
+}
+
+function sampleDashboardWindow(tMs) {
+  const windows = data.dashboard?.windows;
+  if (!windows?.length) return null;
+  if (tMs <= windows[0].t_ms) return { ...windows[0], tMs: windows[0].t_ms };
+  for (let i = 1; i < windows.length; i++) {
+    const w0 = windows[i - 1], w1 = windows[i];
+    if (tMs <= w1.t_ms) {
+      const u = (tMs - w0.t_ms) / Math.max(w1.t_ms - w0.t_ms, 1e-6);
+      const out = { tMs };
+      for (const key of DASH_NUMERIC_KEYS) out[key] = lerp(w0[key] ?? 0, w1[key] ?? 0, u);
+      return out;
+    }
+  }
+  return { ...windows.at(-1), tMs: windows.at(-1).t_ms };
+}
+
+function updateDashboard(frame) {
+  if (!dashInitialized || !frame) return;
+  const smooth = playing ? 0.22 : 0.38;
+  for (const key of DASH_NUMERIC_KEYS) {
+    dashDisplay[key] += ((frame[key] ?? 0) - dashDisplay[key]) * smooth;
+  }
+
+  const d = dashDisplay;
+  document.getElementById('val-ttft_p50_ms').textContent = formatMs(d.ttft_p50_ms);
+  document.getElementById('val-itl_p50_ms').textContent = formatItl(d.itl_p50_ms);
+  document.getElementById('val-latency_p50_ms').textContent = formatMs(d.latency_p50_ms);
+  document.getElementById('val-ttft_live_ms').textContent = formatMs(d.ttft_live_ms);
+  document.getElementById('val-stress_index').textContent = `${d.stress_index.toFixed(2)}×`;
+  document.getElementById('val-decode_tput').textContent = formatTput(d.decode_tput);
+  document.getElementById('val-prefill_tput').textContent = formatTput(d.prefill_tput);
+  document.getElementById('val-active').textContent = formatCount(d.active);
+  document.getElementById('val-in_prefill').textContent = formatCount(d.in_prefill);
+  document.getElementById('val-in_decode').textContent = formatCount(d.in_decode);
+  document.getElementById('val-pending').textContent = formatCount(d.pending);
+  document.getElementById('val-input_tokens_avg').textContent = formatCount(d.input_tokens_avg);
+  document.getElementById('val-output_tokens_avg').textContent = formatCount(d.output_tokens_avg);
+
+  const p90 = (key, fmt) => {
+    const el = document.getElementById(`p90-${key}`);
+    if (!el) return;
+    const v = frame[`${key.replace('_p50', '_p90')}`] ?? frame[`${key}_ms`];
+    el.textContent = fmt === 'itl' ? `p90 ${formatItl(v)}` : `p90 ${formatMs(v)}`;
+  };
+  p90('ttft_p50_ms', 'ms');
+  p90('itl_p50_ms', 'itl');
+  p90('latency_p50_ms', 'ms');
+
+  setDial('ttft_p50_ms', d.ttft_p50_ms, 'ttft_ms');
+  setDial('itl_p50_ms', d.itl_p50_ms, 'itl_ms');
+  setDial('latency_p50_ms', d.latency_p50_ms, 'latency_ms');
+  setDial('ttft_live_ms', d.ttft_live_ms, 'ttft_ms');
+  setDial('stress_index', d.stress_index, 'stress_index');
+  setDial('decode_tput', d.decode_tput, 'decode_tput');
+
+  const avail = data.meta.metric_availability || {};
+  const src = data.meta.measured_metrics?.ttft ? 'measured + estimated' : 'estimated from trace';
+  document.getElementById('dash-source').textContent =
+    `TTFT ${avail.time_to_first_token ?? 0}/${data.requests.length} · ${src}`;
+}
+
+function topologyExtent() {
+  const pf = data.topology?.windows?.[0]?.positions_flat;
+  if (!pf?.length) return data.meta.extent;
+  let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity, zmin = Infinity, zmax = -Infinity;
+  for (let i = 0; i < pf.length; i += 3) {
+    xmin = Math.min(xmin, pf[i]); xmax = Math.max(xmax, pf[i]);
+    ymin = Math.min(ymin, pf[i + 1]); ymax = Math.max(ymax, pf[i + 1]);
+    zmin = Math.min(zmin, pf[i + 2]); zmax = Math.max(zmax, pf[i + 2]);
+  }
+  const pad = 0.35;
+  return [xmin - pad, xmax + pad, ymin - pad, ymax + pad, zmin - pad, zmax + pad];
+}
+
+function buildFabricScene() {
+  clearGroup(fabricGroup);
+  const n = data.requests.length;
+  fabricMetricMeshes = createMetricInstancedLayers(fabricGroup, n, layersForView('fabric'), 0.009);
+
+  const edgeCount = data.edges.length;
+  const posArr = new Float32Array(Math.max(edgeCount, 1) * 6);
+  const colArr = new Float32Array(Math.max(edgeCount, 1) * 6);
+  fabricEdgeGeom = new THREE.BufferGeometry();
+  fabricEdgeGeom.setAttribute('position', new THREE.BufferAttribute(posArr, 3).setUsage(THREE.DynamicDrawUsage));
+  fabricEdgeGeom.setAttribute('color', new THREE.BufferAttribute(colArr, 3).setUsage(THREE.DynamicDrawUsage));
+  fabricEdgeLines = new THREE.LineSegments(fabricEdgeGeom, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.42 }));
+  fabricEdgeLines.frustumCulled = false;
+  fabricGroup.add(fabricEdgeLines);
+
+  const ext = data.meta.extent;
+  const cx = (ext[0]+ext[1])/2, cy = (ext[2]+ext[3])/2, cz = (ext[4]+ext[5])/2;
+  const span = Math.max(ext[1]-ext[0], ext[3]-ext[2], ext[5]-ext[4]);
+  controls.target.set(cx, cy, cz);
+  camera.position.set(cx + span*0.55, cy + span*0.42, cz + span*0.85);
+}
+
+function buildScatterMetricCache() {
+  const dur = data.meta.duration_ms;
+  const maxIsl = data.meta.max_isl || Math.max(...data.requests.map(r => r.input_length), 1);
+  const maxOut = Math.max(...data.requests.map(r => r.output_length), 1);
+  const logMax = Math.log10(Math.max(maxIsl, 1));
+  scatterMetricCache = data.requests.map((req, idx) => {
+    const laneNorm = nPrefixLanes > 1 ? (req.prefix_lane + 1) / nPrefixLanes : 0.5;
+    return {
+      x: (req.start_ms / dur) * 2 - 1,
+      y: laneNorm * 2 - 1,
+      z: (Math.log10(Math.max(req.input_length, 1)) / logMax) * 2 - 1,
+      size: 0.28 + 0.72 * (req.output_length / maxOut),
+      jitter: 0.018 * Math.sin(idx * 2.17 + req.prefix_lane * 0.8),
+    };
+  });
+}
+
+function buildScatterScene() {
+  clearGroup(scatterGroup);
+  buildScatterMetricCache();
+  const n = data.requests.length;
+  scatterMetricMeshes = createMetricInstancedLayers(scatterGroup, n, layersForView('scatter'), 0.01);
+
+  const grid = new THREE.GridHelper(2.4, 24, 0x2a3a4f, 0x16202e);
+  grid.position.y = -1.05;
+  scatterGroup.add(grid);
+
+  const axisMat = new THREE.LineBasicMaterial({ color: 0x3a4a5f, transparent: true, opacity: 0.65 });
+  const axisGeom = new THREE.BufferGeometry();
+  axisGeom.setAttribute('position', new THREE.Float32BufferAttribute([
+    -1.2, -1.05, -1.2, 1.2, -1.05, -1.2,
+    -1.2, -1.05, -1.2, -1.2, -1.05, 1.2,
+    -1.2, -1.05, -1.2, -1.2, 1.2, -1.2,
+  ], 3));
+  scatterGroup.add(new THREE.LineSegments(axisGeom, axisMat));
+
+  controls.target.set(0, 0, 0);
+  camera.position.set(2.4, 1.9, 2.6);
+}
+
+function buildSurfaceHeightsMulti() {
+  surfaceHeightMode = 'multi';
+  const lanes = [...new Set(data.requests.map(r => r.prefix_lane))].sort((a, b) => a - b);
+  const laneIndex = Object.fromEntries(lanes.map((l, i) => [l, i]));
+  const tb = SURFACE_TIME_BINS;
+  const lb = surfaceLaneBins;
+  surfaceHeights = new Float32Array(tb * lb);
+  surfaceCounts = new Uint16Array(tb * lb);
+  surfaceDominant = new Uint8Array(tb * lb);
+  const dur = data.meta.duration_ms;
+
+  for (const req of data.requests) {
+    const ti = Math.min(tb - 1, Math.floor((req.start_ms / dur) * tb));
+    const li = Math.min(lb - 1, Math.floor(((laneIndex[req.prefix_lane] ?? 0) / Math.max(lanes.length - 1, 1)) * (lb - 1)));
+    const idx = li * tb + ti;
+    const surfaceLayers = layersForView('surface');
+    for (let mi = 0; mi < surfaceLayers.length; mi++) {
+      const layer = surfaceLayers[mi];
+      if (!metricEnabled[layer.id]) continue;
+      const h = requestHeightMetric(req, layer.id);
+      if (h > surfaceHeights[idx]) {
+        surfaceHeights[idx] = h;
+        surfaceDominant[idx] = mi;
+      }
+    }
+    surfaceCounts[idx]++;
+  }
+
+  const smoothed = new Float32Array(surfaceHeights);
+  for (let li = 0; li < lb; li++) {
+    for (let ti = 0; ti < tb; ti++) {
+      let sum = 0, cnt = 0;
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          const nj = li + dj, ni = ti + di;
+          if (nj < 0 || nj >= lb || ni < 0 || ni >= tb) continue;
+          const v = surfaceHeights[nj * tb + ni];
+          if (v > 0) { sum += v; cnt++; }
+        }
+      }
+      if (cnt) smoothed[li * tb + ti] = sum / cnt;
+    }
+  }
+  surfaceHeights = smoothed;
+}
+
+function buildSurfaceScene() {
+  clearGroup(surfaceGroup);
+  surfaceMesh = null;
+  surfaceGeom = null;
+
+  const lanes = [...new Set(data.requests.map(r => r.prefix_lane))];
+  surfaceLaneBins = Math.min(32, Math.max(lanes.length, 8));
+  buildSurfaceHeightsMulti();
+
+  const tb = SURFACE_TIME_BINS;
+  const lb = surfaceLaneBins;
+  surfaceGeom = new THREE.PlaneGeometry(2.4, 2.4, tb - 1, lb - 1);
+  surfaceGeom.rotateX(-Math.PI / 2);
+  const colors = new Float32Array(surfaceGeom.attributes.position.count * 3);
+  surfaceGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  surfaceMesh = new THREE.Mesh(
+    surfaceGeom,
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      metalness: 0.18,
+      roughness: 0.62,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.94,
+    }),
+  );
+  surfaceMesh.frustumCulled = false;
+  surfaceGroup.add(surfaceMesh);
+
+  const grid = new THREE.GridHelper(2.6, 26, 0x2a3a4f, 0x16202e);
+  grid.position.y = -0.02;
+  surfaceGroup.add(grid);
+
+  controls.target.set(0, 0.35, 0);
+  camera.position.set(2.9, 2.3, 2.9);
+}
+
+function updateScatter(frame) {
+  if (!scatterMetricMeshes.length || !scatterMetricCache) return 0;
+  const tMs = frame.tMs ?? 0;
+  let activeCount = 0;
+  for (const req of data.requests) {
+    if (requestLife(req, tMs).phase === 'active') activeCount++;
+  }
+
+  paintMetricInstances(scatterMetricMeshes, {
+    tMs,
+    minSize: 0.16,
+    maxSize: 1.45,
+    span: 0.85,
+    getPos: i => {
+      const m = scatterMetricCache[i];
+      const req = data.requests[i];
+      const life = requestLife(req, tMs);
+      let yLift = 0;
+      for (const layer of layersForView('scatter')) {
+        if (!metricEnabled[layer.id]) continue;
+        yLift += requestHeightMetric(req, layer.id) * 0.06;
+      }
+      if (!yLift) yLift = requestHeightMetric(req, 'latency') * 0.42;
+      if (life.phase === 'pending') yLift *= 0.05;
+      else if (life.phase === 'active') yLift *= 1.05;
+      return [m.x + m.y * 0.05 + m.jitter, yLift, m.z + m.jitter * 0.6];
+    },
+  });
+  return activeCount;
+}
+
+function updateSurface(frame) {
+  if (!surfaceGeom || !surfaceHeights) return 0;
+  if (surfaceHeightMode !== 'multi') buildSurfaceHeightsMulti();
+
+  const pos = surfaceGeom.attributes.position;
+  const col = surfaceGeom.attributes.color;
+  const tb = SURFACE_TIME_BINS;
+  const lb = surfaceLaneBins;
+  const tMs = frame.tMs ?? 0;
+  const dur = data.meta.duration_ms;
+  const timeCut = (tMs / dur) * 2 - 1;
+  const breath = frame.breath ?? 1;
+  const rgb = [0, 0, 0];
+  let activeCount = 0;
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.0035);
+
+  for (const req of data.requests) {
+    if (req.start_ms <= tMs && tMs <= req.end_ms) activeCount++;
+  }
+
+  for (let j = 0; j <= lb - 1; j++) {
+    for (let i = 0; i <= tb - 1; i++) {
+      const vi = j * tb + i;
+      const x = -1.2 + (i / Math.max(tb - 1, 1)) * 2.4;
+      const z = -1.2 + (j / Math.max(lb - 1, 1)) * 2.4;
+      const cellX = (i + 0.5) / tb * 2 - 1;
+      const revealed = cellX <= timeCut + 0.04;
+      const idx = j * tb + i;
+      let h = revealed ? surfaceHeights[idx] : 0;
+      if (revealed && h > 0) h *= 0.34 * (0.92 + 0.14 * (breath - 1));
+      if (revealed && surfaceCounts[idx] > 0) h += 0.02 * Math.min(surfaceCounts[idx], 6);
+      const y = h * (revealed ? 1 : 0) + (revealed && h > 0 ? 0.03 * pulse : 0);
+      pos.setXYZ(vi, x, y, z);
+      const surfaceLayers = layersForView('surface');
+      const dom = surfaceDominant?.[idx] ?? 0;
+      const layer = surfaceLayers[dom] || surfaceLayers[0];
+      if (revealed && h > 0 && metricEnabled[layer.id]) metricColorRgb(layer.id, rgb);
+      else { rgb[0] = 0.2; rgb[1] = 0.24; rgb[2] = 0.3; }
+      const dim = revealed ? 0.45 + 0.55 * Math.min(h / 0.9, 1) : 0.08;
+      col.setXYZ(vi, rgb[0] * dim, rgb[1] * dim, rgb[2] * dim);
+    }
+  }
+  pos.needsUpdate = true;
+  col.needsUpdate = true;
+  surfaceGeom.computeVertexNormals();
+  return activeCount;
+}
+
+function feastChaos() {
+  return Math.max(0, Math.min(1, 1 - feastOptimize));
+}
+
+function feastTint(rgb, optimize) {
+  const cool = Math.max(0, (optimize - 0.35) / 0.65);
+  rgb[0] = rgb[0] * (1 - cool) + 0.38 * cool;
+  rgb[1] = rgb[1] * (1 - cool) + 0.72 * cool;
+  rgb[2] = rgb[2] * (1 - cool) + 0.92 * cool;
+}
+
+function buildFeastScene() {
+  clearGroup(feastGroup);
+  feastHubMeshes = [];
+  feastBodies = [];
+  feastSprings = (data.edges || []).filter(e => e.type === 'cache' || e.type === 'session');
+
+  const ext = data.meta.extent;
+  const cx = (ext[0] + ext[1]) / 2;
+  const cy = (ext[2] + ext[3]) / 2;
+  const cz = (ext[4] + ext[5]) / 2;
+  const span = Math.max(ext[1] - ext[0], ext[3] - ext[2], ext[5] - ext[4], 0.5);
+
+  const hubLayout = {
+    gpu: [0, 0.12, 0],
+    network: [-0.62, 0.05, 0.42],
+    storage: [0.58, -0.08, 0.38],
+    kv_cache: [-0.42, 0.22, -0.48],
+    hbm: [0.48, -0.18, -0.42],
+  };
+  feastHubPos = FEAST_HUB_ORDER.map(id => {
+    const o = hubLayout[id];
+    return [cx + o[0] * span, cy + o[1] * span, cz + o[2] * span];
+  });
+
+  for (let hi = 0; hi < FEAST_HUB_ORDER.length; hi++) {
+    const id = FEAST_HUB_ORDER[hi];
+    const p = feastHubPos[hi];
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.09, 18, 18),
+      new THREE.MeshStandardMaterial({
+        color: STACK_COLORS[id],
+        emissive: STACK_COLORS[id],
+        emissiveIntensity: 0.55,
+        metalness: 0.35,
+        roughness: 0.38,
+      }),
+    );
+    mesh.position.set(p[0], p[1], p[2]);
+    mesh.userData.hubId = id;
+    attachResourceLabel(mesh, id, 0.16);
+    feastHubMeshes.push(mesh);
+    feastGroup.add(mesh);
+  }
+
+  const tubePairs = [
+    [0, 1], [0, 2], [0, 3], [0, 4], [1, 2], [2, 3], [3, 4],
+  ];
+  const tubePos = new Float32Array(tubePairs.length * 6);
+  const tubeCol = new Float32Array(tubePairs.length * 6);
+  let ti = 0;
+  for (const [a, b] of tubePairs) {
+    const ha = feastHubPos[a], hb = feastHubPos[b];
+    color.setHex(STACK_COLORS[FEAST_HUB_ORDER[a]]);
+    tubePos[ti] = ha[0]; tubePos[ti + 1] = ha[1]; tubePos[ti + 2] = ha[2];
+    tubeCol[ti] = color.r * 0.4; tubeCol[ti + 1] = color.g * 0.4; tubeCol[ti + 2] = color.b * 0.4; ti += 3;
+    color.setHex(STACK_COLORS[FEAST_HUB_ORDER[b]]);
+    tubePos[ti] = hb[0]; tubePos[ti + 1] = hb[1]; tubePos[ti + 2] = hb[2];
+    tubeCol[ti] = color.r * 0.65; tubeCol[ti + 1] = color.g * 0.65; tubeCol[ti + 2] = color.b * 0.65; ti += 3;
+  }
+  feastTubeGeom = new THREE.BufferGeometry();
+  feastTubeGeom.setAttribute('position', new THREE.BufferAttribute(tubePos, 3));
+  feastTubeGeom.setAttribute('color', new THREE.BufferAttribute(tubeCol, 3));
+  feastTubeLines = new THREE.LineSegments(
+    feastTubeGeom,
+    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.5 }),
+  );
+  feastGroup.add(feastTubeLines);
+
+  const homes = data.base_positions || data.requests.map((_, i) => [0, 0, 0]);
+  feastBodies = homes.map((p, i) => ({
+    x: cx + (p[0] - cx) * 0.85,
+    y: cy + (p[1] - cy) * 0.85,
+    z: cz + (p[2] - cz) * 0.85,
+    vx: 0, vy: 0, vz: 0,
+    hx: cx + (p[0] - cx) * 0.85,
+    hy: cy + (p[1] - cy) * 0.85,
+    hz: cz + (p[2] - cz) * 0.85,
+  }));
+
+  const n = data.requests.length;
+  feastSpringGeom = new THREE.BufferGeometry();
+  feastSpringGeom.setAttribute(
+    'position',
+    new THREE.BufferAttribute(new Float32Array(Math.max(feastSprings.length, 1) * 6), 3).setUsage(THREE.DynamicDrawUsage),
+  );
+  feastSpringGeom.setAttribute(
+    'color',
+    new THREE.BufferAttribute(new Float32Array(Math.max(feastSprings.length, 1) * 6), 3).setUsage(THREE.DynamicDrawUsage),
+  );
+  feastSpringLines = new THREE.LineSegments(
+    feastSpringGeom,
+    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.62 }),
+  );
+  feastGroup.add(feastSpringLines);
+
+  feastMetricMeshes = createMetricInstancedLayers(feastGroup, n, layersForView('feast'), 0.009);
+  feastGroup.position.set(0, 0, 0);
+
+  feastBaseCamera = { tx: cx, ty: cy, tz: cz, px: cx + span * 0.55, py: cy + span * 0.48, pz: cz + span * 0.92 };
+  controls.target.set(feastBaseCamera.tx, feastBaseCamera.ty, feastBaseCamera.tz);
+  camera.position.set(feastBaseCamera.px, feastBaseCamera.py, feastBaseCamera.pz);
+  lastFeastStep = performance.now();
+}
+
+function layoutFeastBodiesFromTrace(tMs, frame) {
+  const pf = frame?.positions_flat;
+  if (!pf) return;
+  const ext = data.meta.extent;
+  const cx = (ext[0] + ext[1]) / 2, cy = (ext[2] + ext[3]) / 2, cz = (ext[4] + ext[5]) / 2;
+  const scale = 0.85;
+  for (let i = 0; i < data.requests.length; i++) {
+    const b = feastBodies[i];
+    const life = requestLife(data.requests[i], tMs);
+    if (life.phase === 'pending') {
+      b.x = b.hx; b.y = b.hy; b.z = b.hz;
+    } else {
+      b.x = cx + (pf[i * 3] - cx) * scale;
+      b.y = cy + (pf[i * 3 + 1] - cy) * scale;
+      b.z = cz + (pf[i * 3 + 2] - cz) * scale;
+    }
+    b.vx = b.vy = b.vz = 0;
+  }
+}
+
+function stepFeastPhysics(tMs, frame, dt) {
+  if (!feastBodies.length) return;
+  const chaos = feastChaos();
+  const breath = frame?.breath ?? 1;
+  const optimize = feastOptimize;
+  const repulseK = (2.8 + 4.5 * chaos) * (0.75 + 0.35 * breath);
+  const damp = 0.82 + 0.14 * optimize;
+  const springK = 0.04 + 0.14 * (1 - chaos);
+  const homeK = 0.02 + 0.12 * optimize;
+  const hubK = 0.03 + 0.08 * optimize;
+  const hubIdx = Object.fromEntries(FEAST_HUB_ORDER.map((id, i) => [id, i]));
+  const active = [];
+
+  for (let i = 0; i < data.requests.length; i++) {
+    const life = requestLife(data.requests[i], tMs);
+    const b = feastBodies[i];
+    if (life.phase === 'active') active.push(i);
+    else if (life.phase === 'pending') {
+      b.vx *= 0.7; b.vy *= 0.7; b.vz *= 0.7;
+      b.x += (b.hx - b.x) * 0.12;
+      b.y += (b.hy - b.y) * 0.12;
+      b.z += (b.hz - b.z) * 0.12;
+      continue;
+    } else {
+      b.vx *= damp;
+      b.vy *= damp;
+      b.vz *= damp;
+      b.x += (b.hx - b.x) * homeK * 2;
+      b.y += (b.hy - b.y) * homeK * 2;
+      b.z += (b.hz - b.z) * homeK * 2;
+      continue;
+    }
+
+    let fx = (b.hx - b.x) * homeK;
+    let fy = (b.hy - b.y) * homeK;
+    let fz = (b.hz - b.z) * homeK;
+
+    const hw = deriveHardware(data.requests[i]);
+    for (const hid of FEAST_HUB_ORDER) {
+      const hi = hubIdx[hid];
+      const hp = feastHubPos[hi];
+      const w = hw[hid] ?? 0.2;
+      fx += (hp[0] - b.x) * hubK * w;
+      fy += (hp[1] - b.y) * hubK * w;
+      fz += (hp[2] - b.z) * hubK * w;
+    }
+
+    const jitter = chaos * 0.35 * breath * Math.sin(performance.now() * 0.008 + i * 0.7);
+    fx += jitter;
+    fy += Math.sin(performance.now() * 0.006 + i) * jitter * 0.6;
+    fz += Math.cos(performance.now() * 0.005 + i * 1.1) * jitter * 0.5;
+
+    b.vx = (b.vx + fx * dt * 60) * damp;
+    b.vy = (b.vy + fy * dt * 60) * damp;
+    b.vz = (b.vz + fz * dt * 60) * damp;
+    b.x += b.vx * dt * 60;
+    b.y += b.vy * dt * 60;
+    b.z += b.vz * dt * 60;
+  }
+
+  for (let ai = 0; ai < active.length; ai++) {
+    for (let bi = ai + 1; bi < active.length; bi++) {
+      const i = active[ai], j = active[bi];
+      const a = feastBodies[i], c = feastBodies[j];
+      let dx = a.x - c.x, dy = a.y - c.y, dz = a.z - c.z;
+      let d2 = dx * dx + dy * dy + dz * dz + 0.002;
+      const d = Math.sqrt(d2);
+      const f = repulseK / d2;
+      dx = (dx / d) * f; dy = (dy / d) * f; dz = (dz / d) * f;
+      a.vx += dx; a.vy += dy; a.vz += dz;
+      c.vx -= dx; c.vy -= dy; c.vz -= dz;
+    }
+  }
+
+  const activeSet = new Set(active);
+  for (const e of feastSprings) {
+    if (!activeSet.has(e.u) && !activeSet.has(e.v)) continue;
+    const a = feastBodies[e.u], c = feastBodies[e.v];
+    let dx = c.x - a.x, dy = c.y - a.y, dz = c.z - a.z;
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-6;
+    const rest = 0.12 + 0.22 * (1 - chaos);
+    const k = springK * (e.type === 'cache' ? 1.35 : 0.9);
+    const f = k * (dist - rest);
+    dx = (dx / dist) * f; dy = (dy / dist) * f; dz = (dz / dist) * f;
+    if (activeSet.has(e.u)) { a.vx += dx; a.vy += dy; a.vz += dz; }
+    if (activeSet.has(e.v)) { c.vx -= dx; c.vy -= dy; c.vz -= dz; }
+  }
+}
+
+function updateFeastHud(frame, activeCount) {
+  const hud = document.getElementById('feastHud');
+  const chaos = feastChaos();
+  const contention = Math.min(100, Math.round(
+    (activeCount / Math.max(data.requests.length * 0.08, 1)) * 45 * (0.5 + chaos) * (frame?.breath ?? 1),
+  ));
+  document.getElementById('feastContention').textContent = `${contention}%`;
+  document.getElementById('feastTput').textContent = formatTput(dashDisplay.decode_tput || frame?.decode_tput || 0);
+  document.getElementById('feastLat').textContent = formatMs(dashDisplay.latency_p50_ms || 0);
+  document.getElementById('feastAlloc').textContent = feastOptimize >= 0.72 ? 'harmony' : feastOptimize >= 0.4 ? 'balancing' : 'chaos';
+  hud.classList.toggle('chaos', chaos > 0.55);
+  hud.classList.toggle('harmony', feastOptimize >= 0.72);
+}
+
+function updateFeast(frame) {
+  if (!feastMetricMeshes.length || !feastBodies.length) return 0;
+  const now = performance.now();
+  const tMs = frame.tMs ?? 0;
+  const chaos = feastChaos();
+  const optimize = feastOptimize;
+  const breath = frame.breath ?? 1;
+
+  if (playing) {
+    const dt = Math.min(0.05, (now - lastFeastStep) / 1000);
+    lastFeastStep = now;
+    stepFeastPhysics(tMs, frame, dt);
+  } else {
+    lastFeastStep = now;
+    layoutFeastBodiesFromTrace(tMs, frame);
+    feastCameraShake = 0;
+    feastGroup.position.set(0, 0, 0);
+  }
+
+  let activeCount = 0;
+  for (const req of data.requests) {
+    if (requestLife(req, tMs).phase === 'active') activeCount++;
+  }
+
+  paintMetricInstances(feastMetricMeshes, {
+    tMs,
+    minSize: 0.22,
+    maxSize: 2.4,
+    span: spanFromExtent() * 2.2,
+    animatePulse: playing,
+    getPos: i => {
+      const b = feastBodies[i];
+      return [b.x, b.y, b.z];
+    },
+  });
+  const feastLayers = feastMetricMeshes._layers || layersForView('feast');
+  for (let mi = 0; mi < feastLayers.length; mi++) {
+    const mesh = feastMetricMeshes[mi];
+    if (!metricEnabled[feastLayers[mi].id]) continue;
+    const cool = Math.max(0, (optimize - 0.35) / 0.65);
+    mesh.material.emissiveIntensity = 0.42 + 0.28 * (1 - cool) + 0.18 * chaos;
+    mesh.material.opacity = 0.82 + 0.12 * optimize;
+  }
+
+  const layerStress = frame.layer_stress || [1, 1, 1, 1, 1];
+  for (let hi = 0; hi < feastHubMeshes.length; hi++) {
+    const stress = layerStress[hi] ?? 1;
+    const mesh = feastHubMeshes[hi];
+    const hot = (0.85 + 0.45 * Math.min(stress, 2.2)) * (1 + 0.25 * chaos * breath);
+    mesh.scale.setScalar(hot);
+    mesh.material.emissiveIntensity = 0.25 + 0.45 * Math.min(stress, 2) + 0.25 * chaos;
+    mesh.material.opacity = 0.88;
+  }
+
+  if (feastTubeLines) {
+    const flicker = playing ? 0.5 + 0.5 * Math.sin(now * 0.009) : 1;
+    feastTubeLines.material.opacity = Math.max(0.12, 0.2 + 0.5 * optimize - 0.22 * chaos * flicker);
+  }
+
+  const activeSet = new Set();
+  for (let i = 0; i < data.requests.length; i++) {
+    if (requestLife(data.requests[i], tMs).phase === 'active') activeSet.add(i);
+  }
+  const sp = feastSpringGeom.attributes.position;
+  const sc = feastSpringGeom.attributes.color;
+  let si = 0;
+  for (const e of feastSprings) {
+    if (!activeSet.has(e.u) && !activeSet.has(e.v)) continue;
+    const a = feastBodies[e.u], c = feastBodies[e.v];
+    const on = activeSet.has(e.u) && activeSet.has(e.v);
+    const dim = on ? 0.75 + 0.2 * optimize : 0.28;
+    const col = e.type === 'cache' ? [0.9, 0.55, 0.35] : [0.55, 0.75, 0.95];
+    sp.setXYZ(si, a.x, a.y, a.z); sc.setXYZ(si, col[0] * dim, col[1] * dim, col[2] * dim); si++;
+    sp.setXYZ(si, c.x, c.y, c.z); sc.setXYZ(si, col[0] * dim, col[1] * dim, col[2] * dim); si++;
+  }
+  feastSpringGeom.setDrawRange(0, si);
+  sp.needsUpdate = true;
+  sc.needsUpdate = true;
+
+  if (playing && chaos > 0.35 && activeCount > 8) {
+    feastCameraShake = Math.min(0.12, feastCameraShake + 0.02 * chaos * (activeCount / 40));
+    const s = feastCameraShake * spanFromExtent();
+    feastGroup.position.set(
+      (Math.random() - 0.5) * s,
+      (Math.random() - 0.5) * s * 0.7,
+      (Math.random() - 0.5) * s,
+    );
+  } else {
+    feastCameraShake = 0;
+    feastGroup.position.set(0, 0, 0);
+  }
+
+  updateFeastHud(frame, activeCount);
+  return activeCount;
+}
+
+function spanFromExtent() {
+  const ext = data?.meta?.extent;
+  if (!ext) return 1;
+  return Math.max(ext[1] - ext[0], ext[3] - ext[2], ext[5] - ext[4], 0.5) * 0.04;
+}
+
+function buildTopologyScene() {
+  clearGroup(topologyGroup);
+  hubMeshes.length = 0;
+  streetLines.length = 0;
+  topoTargetPos = null;
+  topoSmoothPos = null;
+  topoTargetStreets = null;
+  topoSmoothStreets = null;
+
+  const streetMeta = data.topology?.street_meta || { streets: 5, points_per_street: 36 };
+  for (let si = 0; si < streetMeta.streets; si++) {
+    const pts = streetMeta.points_per_street;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    const line = new THREE.Line(
+      geo,
+      new THREE.LineBasicMaterial({
+        color: STREET_COLORS[si] || 0x6fa8e8,
+        transparent: true,
+        opacity: si === streetMeta.streets - 1 ? 0.22 : 0.42,
+      }),
+    );
+    line.frustumCulled = false;
+    line.userData.streetIdx = si;
+    streetLines.push(line);
+    topologyGroup.add(line);
+  }
+
+  const subs = data.topology?.subsystems || [];
+  for (const sub of subs) {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.07, 16, 16),
+      new THREE.MeshStandardMaterial({
+        color: SUB_COLORS[sub.id] || 0xffffff,
+        emissive: SUB_COLORS[sub.id] || 0xffffff,
+        emissiveIntensity: 0.45,
+        metalness: 0.25,
+        roughness: 0.4,
+      }),
+    );
+    mesh.userData.subId = sub.id;
+    attachResourceLabel(mesh, sub.id, 0.14);
+    hubMeshes.push(mesh);
+    topologyGroup.add(mesh);
+  }
+
+  const n = data.requests.length;
+  topoMetricMeshes = createMetricInstancedLayers(topologyGroup, n, layersForView('topology'), 0.008);
+
+  const edgeCount = data.edges.length;
+  const posArr = new Float32Array(Math.max(edgeCount, 1) * 6);
+  const colArr = new Float32Array(Math.max(edgeCount, 1) * 6);
+  topoEdgeGeom = new THREE.BufferGeometry();
+  topoEdgeGeom.setAttribute('position', new THREE.BufferAttribute(posArr, 3).setUsage(THREE.DynamicDrawUsage));
+  topoEdgeGeom.setAttribute('color', new THREE.BufferAttribute(colArr, 3).setUsage(THREE.DynamicDrawUsage));
+  topoEdgeLines = new THREE.LineSegments(topoEdgeGeom, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }));
+  topoEdgeLines.frustumCulled = false;
+  topologyGroup.add(topoEdgeLines);
+
+  const ext = topologyExtent();
+  const cx = (ext[0] + ext[1]) / 2, cy = (ext[2] + ext[3]) / 2, cz = (ext[4] + ext[5]) / 2;
+  const span = Math.max(ext[1] - ext[0], ext[3] - ext[2], ext[5] - ext[4]);
+  controls.target.set(cx, cy, cz);
+  camera.position.set(cx + span * 0.62, cy + span * 0.48, cz + span * 0.92);
+}
+
+function requestLife(req, tMs) {
+  if (tMs < req.start_ms) return { phase: 'pending', progress: 0 };
+  if (tMs > req.end_ms) return { phase: 'done', progress: 1 };
+  return {
+    phase: 'active',
+    progress: (tMs - req.start_ms) / Math.max(req.end_ms - req.start_ms, 1e-6),
+  };
+}
+
+function deriveHardware(req) {
+  if (req.hardware) return req.hardware;
+  const p = req.pipeline || { network: 0.25, storage: 0.25, cpu: 0.25, gpu: 0.25 };
+  const blocks = Math.max(1, Math.ceil(req.input_length / 512));
+  const cacheRatio = Math.min(1, (req.prefix_blocks || 1) / blocks);
+  const raw = {
+    network: p.network,
+    storage: p.storage * (1 - cacheRatio * 0.65),
+    kv_cache: p.storage * cacheRatio * 0.85 + p.cpu * 0.15,
+    gpu: p.gpu * 0.62,
+    hbm: p.gpu * 0.38 + Math.min(req.input_length / 120000, 0.2),
+  };
+  const total = STACK_ORDER.reduce((s, k) => s + raw[k], 0);
+  return Object.fromEntries(STACK_ORDER.map(k => [k, raw[k] / Math.max(total, 1e-6)]));
+}
+
+function stackMotionMetric(req) {
+  let sum = 0, cnt = 0;
+  for (const layer of layersForView('stack')) {
+    if (!metricEnabled[layer.id]) continue;
+    sum += metricNorm(req, layer.id);
+    cnt++;
+  }
+  return cnt ? sum / cnt : metricNorm(req, 'latency');
+}
+
+function sampleHardwareWindow(tMs) {
+  const windows = data.hardware?.windows;
+  if (!windows?.length) return null;
+  if (tMs <= windows[0].t_ms) return { ...windows[0], tMs: windows[0].t_ms };
+  for (let i = 1; i < windows.length; i++) {
+    const w0 = windows[i - 1], w1 = windows[i];
+    if (tMs <= w1.t_ms) {
+      const u = (tMs - w0.t_ms) / Math.max(w1.t_ms - w0.t_ms, 1e-6);
+      return {
+        breath: lerp(w0.breath, w1.breath, u),
+        active_requests: Math.round(lerp(w0.active_requests, w1.active_requests, u)),
+        layer_stress: w0.layer_stress.map((v, j) => lerp(v, w1.layer_stress[j], u)),
+        tMs,
+      };
+    }
+  }
+  const last = windows.at(-1);
+  return { ...last, tMs: last.t_ms };
+}
+
+function stackLayerCenters() {
+  return data.hardware?.layer_positions || [
+    [0, 2.5, -0.8], [-1.7, 1.2, 1.1], [1.7, 1.2, 1.1], [0, 0, 0], [1.8, -0.35, -0.6],
+  ];
+}
+
+function stackLayerPosition(req, layerIdx, reqIdx, tMs, frame) {
+  if (stackPosFlat && reqIdx >= 0 && reqIdx < data.requests.length) {
+    const bi = reqIdx * STACK_ORDER.length * 3 + layerIdx * 3;
+    return stackLayerPosCache[layerIdx].set(stackPosFlat[bi], stackPosFlat[bi + 1], stackPosFlat[bi + 2]);
+  }
+  const centers = stackLayerCenters();
+  const layerId = STACK_ORDER[layerIdx];
+  const center = centers[layerIdx];
+  const hw = deriveHardware(req)[layerId] ?? 0.2;
+  const maxIsl = data.meta.max_isl || 1;
+  const maxTok = data.meta.max_tokens || 1;
+  const baseline = data.meta.baseline_latency_ms || 1;
+  const breath = frame.breath ?? 1;
+  const motion = stackMotionMetric(req);
+  const life = requestLife(req, tMs);
+  const flowPhase = life.phase === 'active' ? life.progress : life.phase === 'done' ? 1 : 0;
+
+  const sched = (req.start_ms / data.meta.duration_ms) * 2 - 1;
+  const islNorm = req.input_length / maxIsl;
+  const tokNorm = req.total_tokens / maxTok;
+  const latNorm = Math.min(2.5, req.latency_ms / baseline);
+  const spread = 0.52 * breath;
+
+  const ox = sched * spread + 0.07 * Math.sin(reqIdx * 1.37 + layerIdx * 0.8);
+  const oy = (latNorm - 0.8) * 0.18 * motion + 0.05 * Math.sin(reqIdx * 0.9 + layerIdx + tMs * 0.0004);
+  const oz = islNorm * spread + tokNorm * 0.22 + 0.06 * Math.cos(reqIdx * 1.2);
+
+  const pos = stackLayerPosCache[layerIdx];
+  pos.set(center[0] + ox, center[1] + oy, center[2] + oz);
+
+  if (layerIdx < STACK_ORDER.length - 1) {
+    const next = centers[layerIdx + 1];
+    tmpVec.set(next[0] - center[0], next[1] - center[1], next[2] - center[2]).normalize();
+    pos.addScaledVector(tmpVec, flowPhase * hw * motion * 0.42);
+  }
+  return pos;
+}
+
+function updateHubsPanel() {
+  const el = document.getElementById('hubs');
+  if (activeView === 'stack') {
+    el.innerHTML = STACK_ORDER.map(id => hubsPanelRow(id)).join('');
+    el.style.display = 'block';
+  } else if (activeView === 'topology') {
+    el.innerHTML = [
+      hubsPanelRow('network', 'Network ingress'),
+      hubsPanelRow('storage', 'Storage / KV cache'),
+      hubsPanelRow('cpu', 'CPU scheduler'),
+      hubsPanelRow('gpu', 'GPU compute'),
+    ].join('');
+    el.style.display = 'block';
+  } else if (activeView === 'scatter') {
+    el.innerHTML = `
+      <div class="row"><span class="dot" style="background:#e8814a"></span>Time (X)</div>
+      <div class="row"><span class="dot" style="background:#6fa8e8"></span>Metric height (Y)</div>
+      <div class="row"><span class="dot" style="background:#9fd4a8"></span>Input depth (Z)</div>`;
+    el.style.display = 'block';
+  } else if (activeView === 'surface') {
+    el.innerHTML = `
+      <div class="row"><span class="dot" style="background:#e8814a"></span>Time (X)</div>
+      <div class="row"><span class="dot" style="background:#6fa8e8"></span>Prefix lane (Z)</div>
+      <div class="row"><span class="dot" style="background:#ffb46e"></span>Peak metric (Y)</div>`;
+    el.style.display = 'block';
+  } else if (activeView === 'feast') {
+    el.innerHTML = FEAST_HUB_ORDER.map(id => hubsPanelRow(id)).join('');
+    el.style.display = 'block';
+  } else {
+    el.style.display = 'none';
+  }
+}
+
+function buildStackScene() {
+  clearGroup(stackGroup);
+  stackLayerMeshes = [];
+  stackPlatformMeshes = [];
+
+  const centers = stackLayerCenters();
+  const n = data.requests.length;
+
+  for (let li = 0; li < STACK_ORDER.length; li++) {
+    const layerId = STACK_ORDER[li];
+    const c = centers[li];
+    const platform = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 0.14, 2.2),
+      new THREE.MeshStandardMaterial({
+        color: STACK_COLORS[layerId],
+        emissive: STACK_COLORS[layerId],
+        emissiveIntensity: 0.12,
+        metalness: 0.35,
+        roughness: 0.45,
+        transparent: true,
+        opacity: 0.35,
+      }),
+    );
+    platform.position.set(c[0], c[1] - 0.12, c[2]);
+    platform.userData.layerIdx = li;
+    attachResourceLabel(platform, layerId, 0.3);
+    stackPlatformMeshes.push(platform);
+    stackGroup.add(platform);
+
+    const geo = new THREE.SphereGeometry(0.009, 5, 4);
+    const mat = new THREE.MeshStandardMaterial({
+      color: STACK_COLORS[layerId],
+      emissive: STACK_COLORS[layerId],
+      emissiveIntensity: 0.35,
+      metalness: 0.25,
+      roughness: 0.4,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, n);
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    stackLayerMeshes.push(mesh);
+    stackGroup.add(mesh);
+  }
+
+  const links = data.hardware?.links || [
+    { from: 'network', to: 'storage' }, { from: 'network', to: 'kv_cache' },
+    { from: 'storage', to: 'kv_cache' }, { from: 'kv_cache', to: 'gpu' },
+    { from: 'gpu', to: 'hbm' }, { from: 'storage', to: 'gpu' },
+  ];
+  const busPos = new Float32Array(links.length * 6);
+  const busCol = new Float32Array(links.length * 6);
+  const idxOf = Object.fromEntries(STACK_ORDER.map((id, i) => [id, i]));
+  let bi = 0;
+  for (const link of links) {
+    const a = centers[idxOf[link.from]], b = centers[idxOf[link.to]];
+    color.setHex(STACK_COLORS[link.from] || 0xffffff);
+    busPos[bi] = a[0]; busPos[bi + 1] = a[1]; busPos[bi + 2] = a[2];
+    busCol[bi] = color.r * 0.5; busCol[bi + 1] = color.g * 0.5; busCol[bi + 2] = color.b * 0.5; bi += 3;
+    color.setHex(STACK_COLORS[link.to] || 0xffffff);
+    busPos[bi] = b[0]; busPos[bi + 1] = b[1]; busPos[bi + 2] = b[2];
+    busCol[bi] = color.r * 0.7; busCol[bi + 1] = color.g * 0.7; busCol[bi + 2] = color.b * 0.7; bi += 3;
+  }
+  const busGeom = new THREE.BufferGeometry();
+  busGeom.setAttribute('position', new THREE.BufferAttribute(busPos, 3));
+  busGeom.setAttribute('color', new THREE.BufferAttribute(busCol, 3));
+  stackBusLines = new THREE.LineSegments(busGeom, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }));
+  stackBusLines.frustumCulled = false;
+  stackGroup.add(stackBusLines);
+
+  const segsPerReq = STACK_ORDER.length - 1;
+  stackFlowGeom = new THREE.BufferGeometry();
+  stackFlowGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * segsPerReq * 6), 3).setUsage(THREE.DynamicDrawUsage));
+  stackFlowGeom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * segsPerReq * 6), 3).setUsage(THREE.DynamicDrawUsage));
+  stackFlowLines = new THREE.LineSegments(stackFlowGeom, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.48 }));
+  stackFlowLines.frustumCulled = false;
+  stackGroup.add(stackFlowLines);
+
+  stackMetricMeshes = createMetricInstancedLayers(stackGroup, n, layersForView('stack'), 0.007, [5, 4]);
+  ensureStackPosBuffer(n);
+  lastStackUpdate = 0;
+
+  controls.target.set(0, 1.0, 0);
+  camera.position.set(4.2, 2.8, 4.8);
+}
+
+function updateStack(frame) {
+  if (!stackLayerMeshes.length || !frame) return stackLastActiveCount;
+  const n = data.requests.length;
+  const now = performance.now();
+  if (n > STACK_HEAVY_N && playing && now - lastStackUpdate < STACK_MIN_INTERVAL_MS) {
+    return stackLastActiveCount;
+  }
+  lastStackUpdate = now;
+
+  const tMs = frame.tMs ?? 0;
+  const breathPulse = 0.86 + 0.16 * (frame.breath ?? 1);
+  const minSize = 0.22, maxSize = 1.85;
+  let activeCount = 0;
+  const pulse = playing ? 0.5 + 0.5 * Math.sin(now * 0.0045) : 1;
+  const centers = stackLayerCenters();
+  const maxIsl = data.meta.max_isl || 1;
+  const maxTok = data.meta.max_tokens || 1;
+  const baseline = data.meta.baseline_latency_ms || 1;
+  const breath = frame.breath ?? 1;
+  const spread = 0.52 * breath;
+  const dur = data.meta.duration_ms;
+  ensureStackPosBuffer(n);
+
+  for (let li = 0; li < stackPlatformMeshes.length; li++) {
+    const stress = frame.layer_stress?.[li] ?? 1;
+    const mesh = stackPlatformMeshes[li];
+    mesh.scale.set(0.92 + 0.22 * stress, 1, 0.92 + 0.18 * stress);
+    mesh.material.emissiveIntensity = 0.1 + 0.22 * Math.min(stress, 2.2);
+    mesh.material.opacity = 0.28 + 0.14 * breathPulse;
+  }
+
+  for (let i = 0; i < n; i++) {
+    const req = data.requests[i];
+    const life = requestLife(req, tMs);
+    const hw = req.hardware || deriveHardware(req);
+    const motion = stackMotionMetric(req);
+    const flowPhase = life.phase === 'active' ? life.progress : life.phase === 'done' ? 1 : 0;
+    let size = minSize + req.size * (maxSize - minSize);
+
+    if (life.phase === 'pending') { size *= 0.45; }
+    else if (life.phase === 'done') { size *= 0.72; }
+    else { activeCount++; size *= 1.1 + 0.25 * Math.sin(life.progress * Math.PI) + 0.1 * pulse; }
+
+    const sched = (req.start_ms / dur) * 2 - 1;
+    const islNorm = req.input_length / maxIsl;
+    const tokNorm = req.total_tokens / maxTok;
+    const latNorm = Math.min(2.5, req.latency_ms / baseline);
+    const posBase = i * STACK_ORDER.length * 3;
+
+    for (let li = 0; li < STACK_ORDER.length; li++) {
+      const center = centers[li];
+      const layerId = STACK_ORDER[li];
+      const hwW = hw[layerId] ?? 0.2;
+      let px = center[0] + sched * spread + 0.07 * Math.sin(i * 1.37 + li * 0.8);
+      let py = center[1] + (latNorm - 0.8) * 0.18 * motion + 0.05 * Math.sin(i * 0.9 + li + tMs * 0.0004);
+      let pz = center[2] + islNorm * spread + tokNorm * 0.22 + 0.06 * Math.cos(i * 1.2);
+
+      if (li < STACK_ORDER.length - 1) {
+        const next = centers[li + 1];
+        tmpVec.set(next[0] - center[0], next[1] - center[1], next[2] - center[2]).normalize();
+        px += tmpVec.x * flowPhase * hwW * motion * 0.42;
+        py += tmpVec.y * flowPhase * hwW * motion * 0.42;
+        pz += tmpVec.z * flowPhase * hwW * motion * 0.42;
+      }
+
+      const pi = posBase + li * 3;
+      stackPosFlat[pi] = px;
+      stackPosFlat[pi + 1] = py;
+      stackPosFlat[pi + 2] = pz;
+      writeInstanceMatrix(
+        stackLayerMeshes[li].instanceMatrix.array,
+        i,
+        px,
+        py,
+        pz,
+        size * (0.85 + 0.3 * hwW),
+      );
+    }
+  }
+
+  for (const mesh of stackLayerMeshes) mesh.instanceMatrix.needsUpdate = true;
+
+  if (stackMetricMeshes.length) {
+    paintMetricInstances(stackMetricMeshes, {
+      tMs,
+      minSize: 0.18,
+      maxSize: 1.35,
+      span: 0.75,
+      posFlat: stackPosFlat,
+      posLayerIdx: STACK_GPU_LAYER_IDX,
+      animatePulse: playing,
+    });
+  }
+
+  const posAttr = stackFlowGeom.attributes.position;
+  const colAttr = stackFlowGeom.attributes.color;
+  let vi = 0;
+  for (let i = 0; i < n; i++) {
+    const req = data.requests[i];
+    const life = requestLife(req, tMs);
+    if (life.phase === 'pending') continue;
+    const hw = req.hardware || deriveHardware(req);
+    const alpha = life.phase === 'done' ? 0.22 : 0.72;
+    const posBase = i * STACK_ORDER.length * 3;
+    for (let li = 0; li < STACK_ORDER.length - 1; li++) {
+      const a = posBase + li * 3;
+      const b = a + 3;
+      const layerId = STACK_ORDER[li + 1];
+      color.setHex(STACK_COLORS[layerId]);
+      const dim = alpha * (0.45 + 0.55 * (hw[layerId] ?? 0.2));
+      posAttr.setXYZ(vi, stackPosFlat[a], stackPosFlat[a + 1], stackPosFlat[a + 2]);
+      colAttr.setXYZ(vi, color.r * dim, color.g * dim, color.b * dim); vi++;
+      posAttr.setXYZ(vi, stackPosFlat[b], stackPosFlat[b + 1], stackPosFlat[b + 2]);
+      colAttr.setXYZ(vi, color.r * dim, color.g * dim, color.b * dim); vi++;
+    }
+  }
+  stackFlowGeom.setDrawRange(0, vi);
+  posAttr.needsUpdate = true;
+  colAttr.needsUpdate = true;
+  stackLastActiveCount = activeCount;
+  return activeCount;
+}
+
+function ensureTopoBuffers(frame) {
+  const pf = frame.positions_flat;
+  if (!pf?.length) return false;
+  if (!topoTargetPos || topoTargetPos.length !== pf.length) {
+    topoTargetPos = new Float32Array(pf);
+    topoSmoothPos = new Float32Array(pf);
+  } else {
+    topoTargetPos.set(pf);
+  }
+  const sf = frame.street_flat;
+  if (sf?.length) {
+    if (!topoTargetStreets || topoTargetStreets.length !== sf.length) {
+      topoTargetStreets = new Float32Array(sf);
+      topoSmoothStreets = new Float32Array(sf);
+    } else {
+      topoTargetStreets.set(sf);
+    }
+  }
+  return true;
+}
+
+function stepTopologyFluid(strength = 0.16) {
+  if (!topoTargetPos || !topoSmoothPos) return;
+  for (let i = 0; i < topoSmoothPos.length; i++) {
+    topoSmoothPos[i] += (topoTargetPos[i] - topoSmoothPos[i]) * strength;
+  }
+  if (topoTargetStreets && topoSmoothStreets) {
+    for (let i = 0; i < topoSmoothStreets.length; i++) {
+      topoSmoothStreets[i] += (topoTargetStreets[i] - topoSmoothStreets[i]) * strength * 1.15;
+    }
+  }
+}
+
+function updateStreetLines() {
+  if (!topoSmoothStreets) return;
+  const meta = data.topology?.street_meta || { streets: streetLines.length, points_per_street: 36 };
+  const pts = meta.points_per_street;
+  for (let si = 0; si < streetLines.length; si++) {
+    const line = streetLines[si];
+    const attr = line.geometry.attributes.position;
+    const base = si * pts * 3;
+    for (let pi = 0; pi < pts; pi++) {
+      const j = base + pi * 3;
+      attr.setXYZ(pi, topoSmoothStreets[j], topoSmoothStreets[j + 1], topoSmoothStreets[j + 2]);
+    }
+    attr.needsUpdate = true;
+    const breath = 1 + 0.08 * Math.sin(performance.now() * 0.001 + si);
+    line.material.opacity = (si === meta.streets - 1 ? 0.18 : 0.34 + 0.12 * breath) * Math.min(data.topology?._lastBreath ?? 1.4, 1.6);
+  }
+}
+
+function paintTopologyNodes(frame) {
+  if (!topoMetricMeshes.length || !topoSmoothPos) return 0;
+  const tMs = frame.tMs ?? 0;
+  const pf = topoSmoothPos;
+  let activeCount = 0;
+  for (const req of data.requests) {
+    if (requestLife(req, tMs).phase === 'active') activeCount++;
+  }
+
+  const ext = topologyExtent();
+  const span = Math.max(ext[1] - ext[0], ext[3] - ext[2], ext[5] - ext[4], 0.5);
+  paintMetricInstances(topoMetricMeshes, {
+    tMs,
+    minSize: 0.24,
+    maxSize: 2.1,
+    span: span * 0.04,
+    getPos: i => [pf[i * 3], pf[i * 3 + 1], pf[i * 3 + 2]],
+  });
+
+  const posAttr = topoEdgeGeom.attributes.position;
+  const colAttr = topoEdgeGeom.attributes.color;
+  let vi = 0;
+  for (const e of data.edges) {
+    const pu = e.u * 3, pv = e.v * 3;
+    const reqU = data.requests[e.u], reqV = data.requests[e.v];
+    const edgeActive = tMs >= reqU.start_ms && tMs <= reqV.end_ms;
+    const dim = (edgeActive ? 0.72 : 0.24) * (e.type === 'cache' ? 0.55 : 0.75);
+    posAttr.setXYZ(vi, pf[pu], pf[pu + 1], pf[pu + 2]);
+    colAttr.setXYZ(vi, EDGE_NEUTRAL[0] * dim, EDGE_NEUTRAL[1] * dim, EDGE_NEUTRAL[2] * dim); vi++;
+    posAttr.setXYZ(vi, pf[pv], pf[pv + 1], pf[pv + 2]);
+    colAttr.setXYZ(vi, EDGE_NEUTRAL[0] * dim, EDGE_NEUTRAL[1] * dim, EDGE_NEUTRAL[2] * dim); vi++;
+  }
+  posAttr.needsUpdate = true;
+  colAttr.needsUpdate = true;
+  return activeCount;
+}
+
+function updateFabric(frame) {
+  if (!fabricMetricMeshes.length) return;
+  const pf = frame.positions_flat;
+  const tMs = frame.tMs ?? 0;
+  const ext = data.meta.extent;
+  const span = Math.max(ext[1] - ext[0], ext[3] - ext[2], ext[5] - ext[4], 0.5);
+
+  paintMetricInstances(fabricMetricMeshes, {
+    tMs,
+    minSize: 0.3,
+    maxSize: 2.5,
+    span: span * 0.035,
+    getPos: i => [pf[i * 3], pf[i * 3 + 1], pf[i * 3 + 2]],
+  });
+
+  const posAttr = fabricEdgeGeom.attributes.position;
+  const colAttr = fabricEdgeGeom.attributes.color;
+  let vi = 0;
+  for (const e of data.edges) {
+    const pu = e.u * 3, pv = e.v * 3;
+    const dim = e.type === 'cache' ? 0.38 : 0.62;
+    posAttr.setXYZ(vi, pf[pu], pf[pu + 1], pf[pu + 2]);
+    colAttr.setXYZ(vi, EDGE_NEUTRAL[0] * dim, EDGE_NEUTRAL[1] * dim, EDGE_NEUTRAL[2] * dim); vi++;
+    posAttr.setXYZ(vi, pf[pv], pf[pv + 1], pf[pv + 2]);
+    colAttr.setXYZ(vi, EDGE_NEUTRAL[0] * dim, EDGE_NEUTRAL[1] * dim, EDGE_NEUTRAL[2] * dim); vi++;
+  }
+  posAttr.needsUpdate = true;
+  colAttr.needsUpdate = true;
+}
+
+function updateTopology(frame) {
+  if (!topoMetricMeshes.length || !frame || !ensureTopoBuffers(frame)) return;
+  data.topology._lastBreath = frame.breath ?? 1;
+  const breathPulse = 0.88 + 0.14 * (frame.breath ?? 1);
+
+  if (frame.hubs_flat) {
+    for (let i = 0; i < hubMeshes.length; i++) {
+      const mesh = hubMeshes[i];
+      mesh.position.set(frame.hubs_flat[i * 3], frame.hubs_flat[i * 3 + 1], frame.hubs_flat[i * 3 + 2]);
+      const stress = frame.hub_stress?.[i] ?? 1;
+      mesh.scale.setScalar((0.8 + 0.5 * Math.min(stress, 2.3)) * breathPulse);
+    }
+  }
+
+  stepTopologyFluid(playing ? 0.14 : 0.24);
+  updateStreetLines();
+  frame._activeReplay = paintTopologyNodes(frame);
+}
+
+function updateDims() {
+  const el = document.getElementById('dims');
+  if (activeView === 'fabric') {
+    el.innerHTML = `
+      <div><span style="color:#e8814a">X</span> schedule time</div>
+      <div><span style="color:#6fa8e8">Y</span> KV prefix family</div>
+      <div><span style="color:#9fd4a8">Z</span> context depth</div>
+      <div><span style="color:#ffb46e">Beads</span> 7 metrics orbit each node</div>`;
+  } else if (activeView === 'stack') {
+    el.innerHTML = `
+      <div><span style="color:#e8814a">Layout</span> hardware stack + interconnect buses</div>
+      <div><span style="color:#6fa8e8">Spread</span> schedule · input length · token volume</div>
+      <div><span style="color:#9fd4a8">Motion</span> blended metric flow along the data path</div>
+      <div><span style="color:#ffb46e">Beads</span> 7 metrics at GPU layer per request</div>`;
+  } else if (activeView === 'scatter') {
+    el.innerHTML = `
+      <div><span style="color:#e8814a">X</span> schedule time</div>
+      <div><span style="color:#6fa8e8">Y</span> stacked metric heights</div>
+      <div><span style="color:#9fd4a8">Z</span> input context depth (log)</div>
+      <div><span style="color:#ffb46e">Beads</span> all 7 metrics orbit each request</div>`;
+  } else if (activeView === 'surface') {
+    el.innerHTML = `
+      <div><span style="color:#e8814a">X</span> schedule time</div>
+      <div><span style="color:#6fa8e8">Z</span> KV prefix family lane</div>
+      <div><span style="color:#9fd4a8">Y</span> peak enabled metric per cell</div>
+      <div><span style="color:#ffb46e">Color</span> dominant metric · toggle in legend</div>`;
+  } else if (activeView === 'feast') {
+    el.innerHTML = `
+      <div><span style="color:#e8814a">Nodes</span> workloads + GPU / memory / storage / bandwidth hubs</div>
+      <div><span style="color:#6fa8e8">Springs</span> KV prefix reuse pulls · contention repels</div>
+      <div><span style="color:#9fd4a8">Allocation</span> slide right for optimized harmony (DDN-style)</div>
+      <div><span style="color:#ffb46e">Beads</span> all 7 metrics orbit each workload</div>`;
+  } else {
+    el.innerHTML = `
+      <div><span style="color:#e8814a">Flow</span> schedule bends through a warped street manifold</div>
+      <div><span style="color:#6fa8e8">Lanes</span> Network · Storage · CPU · GPU avenues</div>
+      <div><span style="color:#9fd4a8">Motion</span> elastic stretch + breath under active load</div>
+      <div><span style="color:#ffb46e">Beads</span> all 7 metrics orbit each request</div>`;
+  }
+  updateHubsPanel();
+}
+
+function setView(view) {
+  activeView = view;
+  document.getElementById('btnFabric').classList.toggle('active', view === 'fabric');
+  document.getElementById('btnTopology').classList.toggle('active', view === 'topology');
+  document.getElementById('btnStack').classList.toggle('active', view === 'stack');
+  document.getElementById('btnScatter').classList.toggle('active', view === 'scatter');
+  document.getElementById('btnSurface').classList.toggle('active', view === 'surface');
+  document.getElementById('btnFeast').classList.toggle('active', view === 'feast');
+  fabricGroup.visible = view === 'fabric';
+  topologyGroup.visible = view === 'topology';
+  stackGroup.visible = view === 'stack';
+  scatterGroup.visible = view === 'scatter';
+  surfaceGroup.visible = view === 'surface';
+  feastGroup.visible = view === 'feast';
+  document.getElementById('feastHud').classList.toggle('visible', view === 'feast');
+  document.getElementById('optimizeRow').classList.toggle('visible', view === 'feast');
+  if (view === 'stack') {
+    controls.target.set(0, 1.0, 0);
+    camera.position.set(4.2, 2.8, 4.8);
+    controls.update();
+  } else if (view === 'topology') {
+    const ext = topologyExtent();
+    const cx = (ext[0] + ext[1]) / 2, cy = (ext[2] + ext[3]) / 2, cz = (ext[4] + ext[5]) / 2;
+    const span = Math.max(ext[1] - ext[0], ext[3] - ext[2], ext[5] - ext[4]);
+    controls.target.set(cx, cy, cz);
+    camera.position.set(cx + span * 0.62, cy + span * 0.48, cz + span * 0.92);
+    controls.update();
+  } else if (view === 'scatter') {
+    controls.target.set(0, 0, 0);
+    camera.position.set(2.4, 1.9, 2.6);
+    controls.update();
+  } else if (view === 'surface') {
+    controls.target.set(0, 0.35, 0);
+    camera.position.set(2.9, 2.3, 2.9);
+    controls.update();
+  } else if (view === 'feast' && feastBaseCamera) {
+    controls.target.set(feastBaseCamera.tx, feastBaseCamera.ty, feastBaseCamera.tz);
+    camera.position.set(feastBaseCamera.px, feastBaseCamera.py, feastBaseCamera.pz);
+    controls.update();
+  } else if (data) {
+    const ext = data.meta.extent;
+    const cx = (ext[0]+ext[1])/2, cy = (ext[2]+ext[3])/2, cz = (ext[4]+ext[5])/2;
+    const span = Math.max(ext[1]-ext[0], ext[3]-ext[2], ext[5]-ext[4]);
+    controls.target.set(cx, cy, cz);
+    camera.position.set(cx + span*0.55, cy + span*0.42, cz + span*0.85);
+    controls.update();
+  }
+  bloomPass.strength = view === 'feast'
+    ? 0.32 + 0.28 * feastChaos()
+    : view === 'stack' ? 0.42
+    : view === 'topology' ? 0.38
+    : view === 'scatter' ? 0.28
+    : view === 'surface' ? 0.32
+    : 0.22;
+  bloomPass.radius = view === 'feast'
+    ? 0.48 + 0.12 * feastChaos()
+    : view === 'stack' ? 0.55
+    : view === 'topology' ? 0.52
+    : view === 'scatter' ? 0.48
+    : view === 'surface' ? 0.5
+    : 0.45;
+  syncAllMetricVisibility();
+  buildMetricLegend();
+  hideTooltip();
+  updateDims();
+  updateFrame();
+}
+
+function updateFrame() {
+  if (!data) return;
+  const tMs = tNorm * data.meta.duration_ms;
+  const fabricFrame = sampleFabricWindow(tMs);
+  const topoFrame = sampleTopologyWindow(tMs, fabricFrame);
+  const stackFrame = sampleHardwareWindow(tMs);
+  const dashFrame = sampleDashboardWindow(tMs);
+
+  if (activeView === 'fabric' && fabricFrame) updateFabric(fabricFrame);
+  if (activeView === 'topology' && topoFrame) updateTopology(topoFrame);
+  if (activeView === 'stack' && stackFrame) stackFrame._activeReplay = updateStack(stackFrame);
+  if (activeView === 'scatter' && fabricFrame) fabricFrame._activeReplay = updateScatter(fabricFrame);
+  if (activeView === 'surface' && fabricFrame) fabricFrame._activeReplay = updateSurface(fabricFrame);
+  if (activeView === 'feast' && fabricFrame && stackFrame) {
+    fabricFrame._activeReplay = updateFeast({ ...fabricFrame, layer_stress: stackFrame.layer_stress });
+  }
+  if (dashFrame) updateDashboard(dashFrame);
+
+  const frame = activeView === 'fabric' ? fabricFrame
+    : activeView === 'stack' ? stackFrame
+    : activeView === 'scatter' || activeView === 'surface' || activeView === 'feast' ? fabricFrame
+    : topoFrame;
+  if (frame) {
+    document.getElementById('tlabel').textContent = formatTime(tMs);
+    const activeText = frame._activeReplay != null
+      ? `${frame._activeReplay} in-flight · ${frame.active_requests} window-active`
+      : `${frame.active_requests} active`;
+    document.getElementById('activeLabel').textContent =
+      `${activeText} · breath ${frame.breath.toFixed(2)}× · ${data.requests.length.toLocaleString()} nodes`;
+  }
+}
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+let bloomPass = new UnrealBloomPass(new THREE.Vector2(1,1), 0.22, 0.45, 0.82);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.domElement.style.position = 'absolute';
+labelRenderer.domElement.style.top = '0';
+labelRenderer.domElement.style.left = '0';
+labelRenderer.domElement.style.pointerEvents = 'none';
+document.body.appendChild(labelRenderer.domElement);
+
+scene.add(new THREE.AmbientLight(0x405068, 0.95));
+const key = new THREE.DirectionalLight(0xe8eef6, 1.05);
+key.position.set(4, 6, 5);
+scene.add(key);
+
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+  composer.setSize(w, h);
+  labelRenderer.setSize(w, h);
+  updateFrame();
+}
+
+function setData(payload) {
+  if (!payload.topology || !payload.hardware) {
+    alert('This layout is missing topology/hardware sections. Re-export with the latest export_mooncake_trace_layout.py');
+    return;
+  }
+  data = payload;
+  nPrefixLanes = payload.meta.n_prefix_lanes
+    || new Set(payload.requests.map(r => r.prefix_lane)).size
+    || 1;
+  document.getElementById('load').classList.add('hidden');
+  document.getElementById('title').textContent = payload.meta.title || 'Trace explorer';
+  document.getElementById('subtitle').textContent =
+    `${payload.meta.n_requests.toLocaleString()} requests · ${payload.meta.duration_s.toLocaleString()}s · Fabric · Streets · Stack · Scatter · Surface · Feast`;
+  initDashboard();
+  document.getElementById('dashboard').classList.add('visible');
+  buildFabricScene();
+  buildTopologyScene();
+  buildStackScene();
+  buildScatterScene();
+  buildSurfaceScene();
+  buildFeastScene();
+  setView(activeView);
+  tNorm = 0;
+}
+
+function traceById(id) {
+  return TRACE_CATALOG.find(t => t.id === id);
+}
+
+function traceByFile(file) {
+  return TRACE_CATALOG.find(t => t.file === file);
+}
+
+function populateTracePicker() {
+  const sel = document.getElementById('tracePick');
+  sel.innerHTML = TRACE_CATALOG.map(t =>
+    `<option value="${t.id}">${t.label}</option>`
+  ).join('');
+}
+
+function syncTraceUrl(file) {
+  const url = new URL(location.href);
+  url.searchParams.set('data', file);
+  history.replaceState(null, '', url);
+}
+
+function setTracePickerValue(traceId) {
+  const sel = document.getElementById('tracePick');
+  if (traceById(traceId)) sel.value = traceId;
+}
+
+const LEGACY_TRACE_IDS = {
+  toolagent: 'mooncake-toolagent',
+  conversation: 'mooncake-conversation',
+  synthetic: 'mooncake-synthetic',
+};
+
+function resolveInitialTraceId(dataParam) {
+  if (dataParam) {
+    const match = traceByFile(dataParam);
+    if (match) return match.id;
+    return null;
+  }
+  try {
+    const stored = localStorage.getItem(TRACE_STORAGE_KEY);
+    const migrated = LEGACY_TRACE_IDS[stored] || stored;
+    if (migrated && traceById(migrated)) return migrated;
+  } catch (_) { /* private browsing */ }
+  return DEFAULT_TRACE_ID;
+}
+
+async function loadFromUrl(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
+  setData(await res.json());
+}
+
+async function loadTrace(traceId, { persist = true, updateUrl = true } = {}) {
+  const entry = traceById(traceId);
+  if (!entry || traceLoading) return;
+  traceLoading = true;
+  playing = false;
+  document.getElementById('play').textContent = '▶';
+  document.getElementById('load').classList.remove('hidden');
+  document.getElementById('tracePick').disabled = true;
+  const subtitle = document.getElementById('subtitle');
+  const prevSubtitle = subtitle.textContent;
+  subtitle.textContent = `Loading ${entry.label} trace…`;
+
+  try {
+    await loadFromUrl(entry.file);
+    currentTraceId = traceId;
+    setTracePickerValue(traceId);
+    if (persist) {
+      try { localStorage.setItem(TRACE_STORAGE_KEY, traceId); } catch (_) { /* ignore */ }
+    }
+    if (updateUrl) syncTraceUrl(entry.file);
+  } catch (err) {
+    document.getElementById('load').classList.add('hidden');
+    subtitle.textContent = err.message || prevSubtitle;
+  } finally {
+    document.getElementById('tracePick').disabled = false;
+    traceLoading = false;
+  }
+}
+
+function tick(now) {
+  if (playing && data) {
+    const speed = Math.pow(10, parseFloat(document.getElementById('speed').value));
+    tNorm += ((now - lastFrame) / 1000 * speed) / Math.max(data.meta.duration_ms / 1000, 1);
+    if (tNorm >= 1) tNorm -= 1;
+    document.getElementById('time').value = tNorm;
+    updateFrame();
+  } else if (data && dashInitialized) {
+    const dashFrame = sampleDashboardWindow(tNorm * data.meta.duration_ms);
+    if (dashFrame) updateDashboard(dashFrame);
+  }
+  if (!playing && data) {
+    if (activeView === 'topology' && topoTargetPos) {
+      stepTopologyFluid(0.1);
+      updateStreetLines();
+      paintTopologyNodes({ tMs: tNorm * data.meta.duration_ms, breath: data.topology?._lastBreath ?? 1 });
+    } else if (activeView === 'scatter' && scatterMetricMeshes.length) {
+      updateScatter(sampleFabricWindow(tNorm * data.meta.duration_ms));
+    } else if (activeView === 'surface' && surfaceGeom) {
+      updateSurface(sampleFabricWindow(tNorm * data.meta.duration_ms));
+    }
+  }
+  if (lastHoverCtx?.kind === 'request') refreshHoverTooltip();
+  lastFrame = now;
+  controls.update();
+  composer.render();
+  labelRenderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+
+document.getElementById('btnFabric').addEventListener('click', () => setView('fabric'));
+document.getElementById('btnTopology').addEventListener('click', () => setView('topology'));
+document.getElementById('btnStack').addEventListener('click', () => setView('stack'));
+document.getElementById('btnScatter').addEventListener('click', () => setView('scatter'));
+document.getElementById('btnSurface').addEventListener('click', () => setView('surface'));
+document.getElementById('btnFeast').addEventListener('click', () => setView('feast'));
+document.getElementById('optimizeLevel').addEventListener('input', e => {
+  feastOptimize = +e.target.value;
+  const lab = document.getElementById('optimizelab');
+  lab.textContent = feastOptimize >= 0.72 ? 'harmony' : feastOptimize >= 0.4 ? 'balance' : 'chaos';
+  if (activeView === 'feast') {
+    bloomPass.strength = 0.32 + 0.28 * feastChaos();
+    updateFrame();
+  }
+});
+document.getElementById('play').addEventListener('click', () => {
+  playing = !playing;
+  document.getElementById('play').textContent = playing ? '⏸' : '▶';
+  if (!playing) {
+    lastFeastStep = performance.now();
+    feastCameraShake = 0;
+    feastGroup.position.set(0, 0, 0);
+    if (activeView === 'feast') updateFrame();
+  }
+});
+document.getElementById('time').addEventListener('input', e => { tNorm = +e.target.value; updateFrame(); });
+function formatSpeedLabel(sliderValue) {
+  const speed = Math.pow(10, +sliderValue);
+  if (speed >= 100) return `${Math.round(speed)}×`;
+  if (speed >= 10) return `${speed.toFixed(1)}×`;
+  return `${speed.toFixed(2)}×`;
+}
+
+document.getElementById('speed').addEventListener('input', e => {
+  document.getElementById('speedlab').textContent = formatSpeedLabel(e.target.value);
+});
+document.getElementById('tracePick').addEventListener('change', e => { loadTrace(e.target.value); });
+document.getElementById('file').addEventListener('change', async e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  currentTraceId = null;
+  try { localStorage.removeItem(TRACE_STORAGE_KEY); } catch (_) { /* ignore */ }
+  hideTooltip();
+  setData(JSON.parse(await file.text()));
+});
+
+canvas.addEventListener('pointermove', e => {
+  pointerClient.x = e.clientX;
+  pointerClient.y = e.clientY;
+  pointerToNdc(e.clientX, e.clientY);
+  scheduleHoverPick();
+});
+canvas.addEventListener('pointerleave', hideTooltip);
+
+window.addEventListener('resize', resize);
+resize();
+requestAnimationFrame(tick);
+
+loadMetricEnabled();
+buildMetricLegend();
+populateTracePicker();
+
+const params = new URLSearchParams(location.search);
+const viewParam = params.get('view');
+if (viewParam === 'topology') activeView = 'topology';
+if (viewParam === 'stack') activeView = 'stack';
+if (viewParam === 'scatter') activeView = 'scatter';
+if (viewParam === 'surface') activeView = 'surface';
+if (viewParam === 'feast') activeView = 'feast';
+
+const dataUrl = params.get('data');
+const initialTraceId = resolveInitialTraceId(dataUrl);
+if (dataUrl && !traceByFile(dataUrl)) {
+  loadFromUrl(dataUrl).catch(err => { document.getElementById('subtitle').textContent = err.message; });
+} else if (initialTraceId) {
+  loadTrace(initialTraceId, { persist: true, updateUrl: !dataUrl });
+} else {
+  loadTrace(DEFAULT_TRACE_ID);
+}
+</script>
+</body>
+</html>

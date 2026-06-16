@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Elastic Trace Replay (3D)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05070c; overflow: hidden;
+               font: 13px/1.4 -apple-system, "SF Mono", Menlo, sans-serif; color: #9fb2c8; }
+  #c { display: block; width: 100%; height: 100%; }
+  #hud { position: fixed; left: 16px; top: 14px; user-select: none; pointer-events: none; max-width: 560px; }
+  #hud h1 { font-size: 15px; font-weight: 600; color: #e8eef6; margin: 0 0 4px; }
+  #hud .sub { font-size: 11.5px; color: #6e8096; line-height: 1.45; }
+  #clock { position: fixed; right: 20px; top: 16px; text-align: right; user-select: none; }
+  #clock .t { font-size: 28px; font-weight: 700; color: #e8eef6; font-variant-numeric: tabular-nums; }
+  #clock .sub { font-size: 11px; color: #6e8096; margin-top: 2px; }
+  #panel { position: fixed; left: 16px; bottom: 16px; right: 16px; background: rgba(8,12,19,.82);
+           border: 1px solid #1d2735; border-radius: 10px; padding: 10px 16px;
+           backdrop-filter: blur(6px); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  #play { width: 34px; height: 34px; border-radius: 8px; border: 1px solid #2a3a4f;
+          background: #14202e; color: #e8eef6; font-size: 14px; cursor: pointer; }
+  #time { flex: 1; min-width: 180px; accent-color: #e8814a; }
+  #panel .lab { font-size: 11px; color: #6e8096; white-space: nowrap; }
+  #panel select { background: #14202e; color: #e8eef6; border: 1px solid #2a3a4f; border-radius: 6px; padding: 4px 8px; }
+  #legend { position: fixed; right: 16px; bottom: 92px; background: rgba(8,12,19,.82);
+            border: 1px solid #1d2735; border-radius: 10px; padding: 10px 14px; min-width: 170px; }
+  #legend .bar { width: 170px; height: 8px; border-radius: 4px;
+    background: linear-gradient(90deg, #ff5a3c, #ffb46e, #d8e0ea, #6fa8e8); }
+  #legend .lab { display: flex; justify-content: space-between; font-size: 10.5px; color: #6e8096; margin-top: 4px; }
+  #dims { position: fixed; left: 16px; top: 96px; background: rgba(8,12,19,.72);
+          border: 1px solid #1d2735; border-radius: 10px; padding: 8px 12px; font-size: 11px; line-height: 1.55; }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5,7,12,.92); z-index: 10; }
+  #load.hidden { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="load">
+  <div style="text-align:center">
+    <div style="color:#e8eef6;margin-bottom:10px">Load trace_elastic_layout.json</div>
+    <input id="file" type="file" accept="application/json,.json" />
+    <div style="margin-top:10px;color:#6e8096;font-size:11px">Or ?data=latest.json</div>
+  </div>
+</div>
+<div id="hud">
+  <h1 id="title">Elastic trace replay (3D)</h1>
+  <div class="sub" id="subtitle">Morphing layout: schedule × lanes × context depth. Drag to orbit, scroll to zoom.</div>
+</div>
+<div id="dims">
+  <div><span style="color:#e8814a">X</span> trace schedule</div>
+  <div><span style="color:#6fa8e8">Y</span> conversation lane</div>
+  <div><span style="color:#9fd4a8">Z</span> context depth + reasoning lift</div>
+</div>
+<div id="clock">
+  <div class="t" id="tlabel">0:00</div>
+  <div class="sub" id="activeLabel">0 active</div>
+</div>
+<div id="panel">
+  <button id="play">▶</button>
+  <input id="time" type="range" min="0" max="1" step="any" value="0">
+  <span class="lab">color</span>
+  <select id="colorMode">
+    <option value="latency">request latency</option>
+    <option value="ttft">TTFT (prefill)</option>
+    <option value="itl">inter-token latency</option>
+    <option value="prefill">prefill stress</option>
+    <option value="throughput">decode throughput</option>
+  </select>
+  <span class="lab">speed</span>
+  <input id="speed" type="range" min="-2" max="0.5" step="0.01" value="-0.5" style="width:100px">
+  <span class="lab" id="speedlab">1×</span>
+</div>
+<div id="legend">
+  <div class="bar"></div>
+  <div class="lab"><span id="legendLo">slow</span><span id="legendHi">fast</span></div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05070c);
+scene.fog = new THREE.FogExp2(0x05070c, 0.08);
+
+const camera = new THREE.PerspectiveCamera(50, 2, 0.01, 100);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+
+let data = null;
+let playing = false;
+let tNorm = 0;
+let lastFrame = performance.now();
+let colorMode = 'latency';
+
+const nodeMeshes = [];
+const phaseLines = [];
+let edgeLines = null;
+let edgeGeom = null;
+
+function ratioColor(r, out) {
+  const rr = Math.max(0.2, Math.min(2.5, 1 + Math.log10(Math.max(1, r))));
+  const stops = [
+    [0.30, [1.00, 0.22, 0.13]], [0.52, [1.00, 0.45, 0.20]],
+    [0.74, [1.00, 0.72, 0.45]], [0.92, [0.62, 0.66, 0.72]], [1.00, [0.45, 0.66, 0.90]],
+  ];
+  if (rr <= stops[0][0]) { const c = stops[0][1]; out[0]=c[0]; out[1]=c[1]; out[2]=c[2]; return; }
+  for (let i = 1; i < stops.length; i++) {
+    if (rr <= stops[i][0]) {
+      const [v0,c0]=stops[i-1], [v1,c1]=stops[i];
+      const t = (rr-v0)/(v1-v0);
+      out[0]=c0[0]+(c1[0]-c0[0])*t; out[1]=c0[1]+(c1[1]-c0[1])*t; out[2]=c0[2]+(c1[2]-c0[2])*t;
+      return;
+    }
+  }
+  const c = stops.at(-1)[1]; out[0]=c[0]; out[1]=c[1]; out[2]=c[2];
+}
+
+function lerp(a,b,t){ return a+(b-a)*t; }
+function lerp3(a,b,t){ return [lerp(a[0],b[0],t), lerp(a[1],b[1],t), lerp(a[2],b[2],t)]; }
+
+function stressForMode(frame, idx) {
+  if (colorMode === 'ttft') return frame.stress_ttft[idx];
+  if (colorMode === 'itl') return frame.stress_itl[idx];
+  if (colorMode === 'prefill') return frame.stress_prefill[idx];
+  if (colorMode === 'throughput') {
+    const req = data.requests[idx];
+    const base = data.meta.baselines?.prefill_tput || 1;
+    return req.decode_tput ? Math.max(0.3, base / req.decode_tput) : frame.stress[idx];
+  }
+  return frame.stress[idx];
+}
+
+function sampleWindow(tS) {
+  const windows = data.windows;
+  if (!windows.length) return null;
+  if (tS <= windows[0].t_s) return { ...windows[0], tS: windows[0].t_s };
+  for (let i = 1; i < windows.length; i++) {
+    const w0 = windows[i-1], w1 = windows[i];
+    if (tS <= w1.t_s) {
+      const u = (tS - w0.t_s) / Math.max(w1.t_s - w0.t_s, 1e-6);
+      return {
+        t_s: tS,
+        breath: lerp(w0.breath, w1.breath, u),
+        active_requests: Math.round(lerp(w0.active_requests, w1.active_requests, u)),
+        positions: w0.positions.map((p, idx) => lerp3(p, w1.positions[idx], u)),
+        stress: w0.stress.map((s, idx) => lerp(s, w1.stress[idx], u)),
+        stress_ttft: w0.stress_ttft.map((s, idx) => lerp(s, w1.stress_ttft[idx], u)),
+        stress_itl: w0.stress_itl.map((s, idx) => lerp(s, w1.stress_itl[idx], u)),
+        stress_prefill: w0.stress_prefill.map((s, idx) => lerp(s, w1.stress_prefill[idx], u)),
+        tS,
+      };
+    }
+  }
+  const last = windows.at(-1);
+  return { ...last, tS: last.t_s };
+}
+
+function formatTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function buildSceneObjects() {
+  nodeMeshes.forEach(m => scene.remove(m));
+  phaseLines.forEach(l => scene.remove(l));
+  if (edgeLines) scene.remove(edgeLines);
+  nodeMeshes.length = 0;
+  phaseLines.length = 0;
+
+  const sphereGeo = new THREE.SphereGeometry(0.025, 12, 12);
+  for (let i = 0; i < data.requests.length; i++) {
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x6fa8e8, emissive: 0x111111, metalness: 0.2, roughness: 0.45,
+    });
+    const mesh = new THREE.Mesh(sphereGeo, mat);
+    mesh.userData.idx = i;
+    scene.add(mesh);
+    nodeMeshes.push(mesh);
+  }
+
+  const drawableEdges = data.edges.filter(e => e.type !== 'concurrent');
+  const edgeCount = drawableEdges.length;
+  const positions = new Float32Array(Math.max(edgeCount, 1) * 6);
+  const colors = new Float32Array(edgeCount * 6);
+  edgeGeom = new THREE.BufferGeometry();
+  edgeGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  edgeGeom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  edgeLines = new THREE.LineSegments(
+    edgeGeom,
+    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.82 })
+  );
+  edgeLines.userData.drawableEdges = drawableEdges;
+  scene.add(edgeLines);
+
+  const ext = data.meta.extent;
+  const cx = (ext[0]+ext[1])/2, cy = (ext[2]+ext[3])/2, cz = (ext[4]+ext[5])/2;
+  const span = Math.max(ext[1]-ext[0], ext[3]-ext[2], ext[5]-ext[4]);
+  controls.target.set(cx, cy, cz);
+  camera.position.set(cx + span*0.9, cy + span*0.55, cz + span*1.1);
+
+  const grid = new THREE.GridHelper(span * 1.6, 24, 0x1a2838, 0x0d1520);
+  grid.position.set(cx, ext[4] - 0.05, cz);
+  scene.add(grid);
+
+  scene.add(new THREE.AmbientLight(0x405068, 0.8));
+  const key = new THREE.DirectionalLight(0xe8eef6, 1.1);
+  key.position.set(cx + 2, cy + 3, cz + 2);
+  scene.add(key);
+}
+
+function updateFrame() {
+  if (!data) return;
+  const tS = tNorm * data.meta.duration_s;
+  const frame = sampleWindow(tS);
+  if (!frame) return;
+
+  const rgb = [0,0,0];
+  const posAttr = edgeGeom.attributes.position;
+  const colAttr = edgeGeom.attributes.color;
+
+  for (let i = 0; i < data.requests.length; i++) {
+    const req = data.requests[i];
+    const p = frame.positions[i];
+    const mesh = nodeMeshes[i];
+    const inFlight = tS >= req.start_s && tS <= req.end_s;
+    const pending = tS < req.start_s;
+    const scale = 0.7 + Math.log10(Math.max(req.isl, 1)) * 0.18;
+    mesh.position.set(p[0], p[1], p[2]);
+    mesh.scale.setScalar(scale * (inFlight ? 1.25 : pending ? 0.65 : 0.9));
+
+    const stress = stressForMode(frame, i);
+    ratioColor(stress, rgb);
+    const alpha = inFlight ? 1.0 : pending ? 0.25 : 0.55;
+    mesh.material.color.setRGB(rgb[0]*alpha, rgb[1]*alpha, rgb[2]*alpha);
+    mesh.material.emissive.setRGB(rgb[0]*0.35, rgb[1]*0.2, rgb[2]*0.1);
+  }
+
+  const drawableEdges = edgeLines.userData.drawableEdges || [];
+  let vi = 0;
+  for (const e of drawableEdges) {
+    const pu = frame.positions[e.u], pv = frame.positions[e.v];
+    const stress = Math.max(stressForMode(frame, e.u), stressForMode(frame, e.v));
+    ratioColor(stress, rgb);
+    const dim = e.type === 'spawn' ? 0.55 : 0.85;
+    posAttr.setXYZ(vi, pu[0], pu[1], pu[2]);
+    colAttr.setXYZ(vi, rgb[0]*dim, rgb[1]*dim, rgb[2]*dim);
+    vi++;
+    posAttr.setXYZ(vi, pv[0], pv[1], pv[2]);
+    colAttr.setXYZ(vi, rgb[0]*dim, rgb[1]*dim, rgb[2]*dim);
+    vi++;
+  }
+  posAttr.needsUpdate = true;
+  colAttr.needsUpdate = true;
+
+  document.getElementById('tlabel').textContent = formatTime(tS);
+  document.getElementById('activeLabel').textContent =
+    `${frame.active_requests} active · breath ${frame.breath.toFixed(2)}×`;
+}
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(1,1), 0.28, 0.45, 0.75));
+composer.addPass(new OutputPass());
+
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+  composer.setSize(w, h);
+  updateFrame();
+}
+
+function setData(payload) {
+  data = payload;
+  document.getElementById('load').classList.add('hidden');
+  document.getElementById('title').textContent = payload.meta.title || 'Elastic trace replay (3D)';
+  const avail = payload.meta.metric_availability || {};
+  document.getElementById('subtitle').textContent =
+    `${payload.meta.n_requests} requests · ${payload.meta.n_lanes} lanes · ` +
+    `${payload.meta.duration_s}s · TTFT ${avail.time_to_first_token||0}/${payload.meta.n_requests}`;
+  buildSceneObjects();
+  tNorm = 0;
+  updateFrame();
+}
+
+async function loadFromUrl(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
+  setData(await res.json());
+}
+
+function tick(now) {
+  if (playing && data) {
+    const speed = Math.pow(10, parseFloat(document.getElementById('speed').value));
+    const dt = (now - lastFrame) / 1000;
+    tNorm += (dt * speed) / Math.max(data.meta.duration_s, 1);
+    if (tNorm >= 1) tNorm -= 1;
+    document.getElementById('time').value = tNorm;
+    updateFrame();
+  }
+  lastFrame = now;
+  controls.update();
+  composer.render();
+  requestAnimationFrame(tick);
+}
+
+document.getElementById('play').addEventListener('click', () => {
+  playing = !playing;
+  document.getElementById('play').textContent = playing ? '⏸' : '▶';
+});
+document.getElementById('time').addEventListener('input', e => { tNorm = +e.target.value; updateFrame(); });
+document.getElementById('speed').addEventListener('input', e => {
+  document.getElementById('speedlab').textContent = `${Math.pow(10,+e.target.value).toFixed(2)}×`;
+});
+document.getElementById('colorMode').addEventListener('change', e => {
+  colorMode = e.target.value;
+  const labels = {
+    latency: ['slow latency', 'fast latency'],
+    ttft: ['slow prefill', 'fast prefill'],
+    itl: ['slow decode', 'fast decode'],
+    prefill: ['prefill stress', 'prefill headroom'],
+    throughput: ['low throughput', 'high throughput'],
+  };
+  const [lo, hi] = labels[colorMode] || labels.latency;
+  document.getElementById('legendLo').textContent = lo;
+  document.getElementById('legendHi').textContent = hi;
+  updateFrame();
+});
+document.getElementById('file').addEventListener('change', async e => {
+  const file = e.target.files?.[0];
+  if (file) setData(JSON.parse(await file.text()));
+});
+
+window.addEventListener('resize', resize);
+resize();
+requestAnimationFrame(tick);
+
+const params = new URLSearchParams(location.search);
+const dataUrl = params.get('data');
+if (dataUrl) loadFromUrl(dataUrl).catch(err => { document.getElementById('subtitle').textContent = err.message; });
+</script>
+</body>
+</html>
